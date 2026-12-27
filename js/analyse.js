@@ -25,8 +25,8 @@ export function initAnalyse(el) {
 export function showAnalyse() {
   const h0 = state.settings.home;
   if (!mapCtl) {
-    mapCtl = makeMap(root.querySelector('#a-map'), { lat: h0?.lat ?? 20, lon: h0?.lon ?? 78, zoom: 14, layer: 'map', maxZoom: 17 });
-    layerButtons(mapCtl, root.querySelector('#a-layers'), 'map');
+    mapCtl = makeMap(root.querySelector('#a-map'), { lat: h0?.lat ?? 20, lon: h0?.lon ?? 78, zoom: 14, overlay: null, maxZoom: 17 });
+    layerButtons(mapCtl, root.querySelector('#a-layers'));
     route = L.polyline([], { color: '#1f9ea3', weight: 5, opacity: .9 }).addTo(mapCtl.map);
     if (!sess && navigator.geolocation) navigator.geolocation.getCurrentPosition(p => mapCtl.setView(p.coords.latitude, p.coords.longitude, 14), () => {}, { enableHighAccuracy: true, timeout: 15000 });
   }

@@ -106,6 +106,29 @@ export function buildNormals(daily) {
   return byMD;
 }
 
+// Forecast cloud layers on a 7 x 7 grid around a point (±1.5°), for the model cloud map.
+export async function cloudGrid(lat, lon) {
+  const c0 = [Math.round(lat * 2) / 2, Math.round(lon * 2) / 2];
+  const key = 'cg.' + c0.join(',');
+  const cached = cacheGet(key, 60 * 60e3); if (cached) return cached;
+  const lats = [], lons = [];
+  for (let i = -3; i <= 3; i++) for (let j = -3; j <= 3; j++) { lats.push(c0[0] + i * 0.5); lons.push(c0[1] + j * 0.5); }
+  let rows;
+  if (DEMO) {
+    rows = lats.map((la, k) => ({ hourly: { time: Array.from({ length: 25 }, (_, h) => new Date(Date.now() + 5.5 * 3600e3 + h * 3600e3).toISOString().slice(0, 13) + ':00'),
+      cloud_cover_low: Array.from({ length: 25 }, (_, h) => Math.max(0, 80 * Math.sin((la * 3 + lons[k] * 2 + h / 4)))),
+      cloud_cover_mid: Array.from({ length: 25 }, (_, h) => Math.max(0, 60 * Math.cos((la * 2 - lons[k] * 3 + h / 5)))),
+      cloud_cover_high: Array.from({ length: 25 }, (_, h) => Math.max(0, 90 * Math.sin((lons[k] * 1.5 + h / 6)))) } }));
+  } else {
+    const d = await getJSON(`https://api.open-meteo.com/v1/forecast?latitude=${lats}&longitude=${lons}&hourly=cloud_cover_low,cloud_cover_mid,cloud_cover_high&forecast_hours=25&timezone=auto`, 30000);
+    rows = Array.isArray(d) ? d : [d];
+  }
+  const g = { lat0: c0[0] - 1.5, lon0: c0[1] - 1.5, step: 0.5, n: 7, times: rows[0].hourly.time,
+    low: rows.map(r => r.hourly.cloud_cover_low), mid: rows.map(r => r.hourly.cloud_cover_mid), high: rows.map(r => r.hourly.cloud_cover_high) };
+  cacheSet(key, g);
+  return g;
+}
+
 export async function searchPlaces(q) {
   if (DEMO) return [{ name: 'Munnar', admin1: 'Kerala', country: 'India', latitude: 10.0889, longitude: 77.0595, elevation: 1532 }, { name: 'Mysuru', admin1: 'Karnataka', country: 'India', latitude: 12.2958, longitude: 76.6394, elevation: 763 }];
   const d = await getJSON(`https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(q)}&count=8&language=en&format=json`);

@@ -1,95 +1,179 @@
-// Map layers: near-live geostationary satellite (NASA GIBS, Himawari every 10 min),
-// daily true-colour satellite (NASA GIBS, VIIRS), RainViewer radar and OpenStreetMap.
+// Maps: the street map (OpenStreetMap) is always underneath. Weather goes on top as light overlays:
+// - Satellite: near-live Himawari clouds (NASA GIBS, every 10 min), turned into soft see-through cloud,
+// - Model: forecast cloud by height (low / middle / high) from Open-Meteo, for the next 24 hours,
+// - Radar: RainViewer, past 2 hours,
+// - Photo: daily true-colour satellite photo (NASA GIBS, VIIRS) instead of the street map.
 /* global L */
+import * as api from './api.js';
+import { fmtTime } from './util.js';
 
 const GIBS = 'https://gibs.earthdata.nasa.gov/wmts/epsg3857/best';
 const gibsCredit = 'Imagery: <a href="https://earthdata.nasa.gov/gibs" target="_blank" rel="noopener">NASA GIBS</a>';
 const osmCredit = '© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a>';
+const REGION_ZOOM = 9; // satellite clouds are about 1–2 km per pixel: make sense up to about this zoom
 
-function satDate() { // daily true-colour image; tiles are complete several hours after the last pass
-  return new Date(Date.now() - 20 * 3600e3).toISOString().slice(0, 10);
-}
-function geoTime() { // geostationary frames every 10 min, about 40–50 min behind real time
-  const d = new Date(Date.now() - 50 * 60e3); d.setUTCMinutes(Math.floor(d.getUTCMinutes() / 10) * 10, 0, 0);
-  return d.toISOString().slice(0, 19) + 'Z';
-}
+function satDate() { return new Date(Date.now() - 20 * 3600e3).toISOString().slice(0, 10); }
+function geoTime() { const d = new Date(Date.now() - 50 * 60e3); d.setUTCMinutes(Math.floor(d.getUTCMinutes() / 10) * 10, 0, 0); return d.toISOString().slice(0, 19) + 'Z'; }
 function sunUp(lon) { const solar = (new Date().getUTCHours() + new Date().getUTCMinutes() / 60 + lon / 15 + 24) % 24; return solar >= 7.3 && solar <= 16.7; }
-function liveLabel(lon) { const t = geoTime(); const local = new Date(new Date(t).getTime() + 5.5 * 3600e3).toISOString().slice(11, 16); return `${sunUp(lon) ? 'visible' : 'infrared'}, ${local} IST`; }
+function istLabel(t) { return new Date(new Date(t).getTime() + 5.5 * 3600e3).toISOString().slice(11, 16); }
 
 let rvCache = null;
 async function radarTemplate() {
   if (rvCache && Date.now() - rvCache.t < 5 * 60e3) return rvCache.url;
-  const r = await fetch('https://api.rainviewer.com/public/weather-maps.json');
-  const j = await r.json(); const frames = j.radar?.past || [];
-  if (!frames.length) return null;
+  const j = await (await fetch('https://api.rainviewer.com/public/weather-maps.json')).json();
+  const frames = j.radar?.past || []; if (!frames.length) return null;
   const url = `${j.host}${frames[frames.length - 1].path}/256/{z}/{x}/{y}/2/1_1.png`;
   rvCache = { t: Date.now(), url }; return url;
 }
 
-export function makeMap(el, { lat, lon, zoom = 8, layer = 'live', interactive = true, maxZoom = 12 } = {}) {
-  const map = L.map(el, { zoomControl: false, attributionControl: true, dragging: interactive, scrollWheelZoom: interactive, tap: interactive, minZoom: 4, maxZoom, worldCopyJump: true }).setView([lat, lon], zoom);
-  map.attributionControl.setPrefix(false);
-  map.attributionControl.setPosition('topright');
-  const mk = {
-    live: () => sunUp(lon)
-      ? L.tileLayer(`${GIBS}/Himawari_AHI_Band3_Red_Visible_1km/default/${geoTime()}/GoogleMapsCompatible_Level7/{z}/{y}/{x}.jpg`, { maxNativeZoom: 7, maxZoom: 12, className: 'vis', attribution: `${gibsCredit} (Himawari ${liveLabel(lon)})` })
-      : L.tileLayer(`${GIBS}/Himawari_AHI_Band13_Clean_Infrared/default/${geoTime()}/GoogleMapsCompatible_Level6/{z}/{y}/{x}.png`, { maxNativeZoom: 6, maxZoom: 12, attribution: `${gibsCredit} (Himawari ${liveLabel(lon)})` }),
-    colour: () => L.tileLayer(`${GIBS}/VIIRS_NOAA20_CorrectedReflectance_TrueColor/default/${satDate()}/GoogleMapsCompatible_Level9/{z}/{y}/{x}.jpg`, { maxNativeZoom: 9, maxZoom: 12, attribution: `${gibsCredit} (VIIRS true colour, ${satDate()})` }),
-    map: () => L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: osmCredit }),
-  };
-  const labels = L.tileLayer(`${GIBS}/Reference_Labels_15m/default/GoogleMapsCompatible_Level13/{z}/{y}/{x}.png`, { maxNativeZoom: 13, maxZoom: 13, pane: 'overlayPane' });
-  const borders = L.tileLayer(`${GIBS}/Coastlines_15m/default/GoogleMapsCompatible_Level13/{z}/{y}/{x}.png`, { maxNativeZoom: 13, maxZoom: 13, pane: 'overlayPane', opacity: 0.7 });
-  let base = null, baseName = null, radar = null, radarOn = false;
-  const show = async (name) => {
-    if (name === 'radar') {
-      radarOn = !radarOn;
-      if (radarOn) {
-        try {
-          const tpl = await radarTemplate(); if (!tpl) throw new Error('no radar');
-          radar = L.tileLayer(tpl, { maxNativeZoom: 7, maxZoom: 12, opacity: 0.75, attribution: 'Radar: <a href="https://www.rainviewer.com" target="_blank" rel="noopener">RainViewer</a>' }).addTo(map);
-        } catch { radarOn = false; return false; }
-      } else if (radar) map.removeLayer(radar);
-      return radarOn;
+// Satellite tiles redrawn as soft white cloud with see-through clear sky.
+// Tiles are always read at the satellite's own resolution and enlarged smoothly, so no hard pixel squares.
+const CloudLayer = L.GridLayer.extend({
+  initialize(opts) { L.setOptions(this, opts); this._cache = new Map(); },
+  _img(z, x, y) {
+    const k = `${z}/${x}/${y}`; if (this._cache.has(k)) return this._cache.get(k);
+    const p = new Promise(res => { const im = new Image(); im.crossOrigin = 'anonymous'; im.onload = () => res(im); im.onerror = () => res(null); im.src = this.options.url(z, x, y); });
+    this._cache.set(k, p); if (this._cache.size > 60) this._cache.delete(this._cache.keys().next().value);
+    return p;
+  },
+  createTile(c, done) {
+    const cv = document.createElement('canvas'); cv.width = cv.height = 256;
+    const n = this.options.native; const dz = Math.max(0, c.z - n); const s = 2 ** dz; const pz = c.z - dz;
+    const px = Math.floor(c.x / s), py = Math.floor(c.y / s); const sub = 256 / s;
+    const sx = (c.x - px * s) * sub, sy = (c.y - py * s) * sub;
+    this._img(pz, px, py).then(im => {
+      if (!im) { done(null, cv); return; }
+      const ctx = cv.getContext('2d'); ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'high';
+      // Enlarge in two steps for a softer result
+      if (s >= 4) {
+        const mid = document.createElement('canvas'); mid.width = mid.height = sub * 2; const m = mid.getContext('2d');
+        m.imageSmoothingEnabled = true; m.imageSmoothingQuality = 'high'; m.drawImage(im, sx, sy, sub, sub, 0, 0, sub * 2, sub * 2);
+        ctx.drawImage(mid, 0, 0, sub * 2, sub * 2, 0, 0, 256, 256);
+      } else ctx.drawImage(im, sx, sy, sub, sub, 0, 0, 256, 256);
+      try {
+        const d = ctx.getImageData(0, 0, 256, 256); const a = d.data; const { lo, hi, maxA } = this.options;
+        for (let i = 0; i < a.length; i += 4) {
+          const r = a[i], g = a[i + 1], b = a[i + 2]; const v = 0.3 * r + 0.59 * g + 0.11 * b; const sat = Math.max(r, g, b) - Math.min(r, g, b);
+          let t = sat > 70 ? 1 : Math.max(0, Math.min(1, (v - lo) / (hi - lo))); t = t * t * (3 - 2 * t);
+          if (sat > 70) { a[i] = 160; a[i + 1] = 225; a[i + 2] = 255; } else { a[i] = a[i + 1] = a[i + 2] = 255; } // very cold storm tops: light blue
+          a[i + 3] = Math.round(t * maxA * 255);
+        }
+        ctx.putImageData(d, 0, 0);
+      } catch { if (!this._plain) { this._plain = true; this.setOpacity(0.55); } } // image not readable: show it lightly as is
+      done(null, cv);
+    });
+    return cv;
+  }
+});
+
+// Model clouds: forecast low / middle / high cloud on a grid, drawn smoothly over the map.
+const LAYERS = { low: { rgb: [255, 255, 255], maxA: 0.85, name: 'Low' }, mid: { rgb: [178, 222, 255], maxA: 0.7, name: 'Middle' }, high: { rgb: [226, 210, 255], maxA: 0.55, name: 'High' } };
+function drawModel(g, hour, show) {
+  const W = 180, cv = document.createElement('canvas'); cv.width = cv.height = W; const ctx = cv.getContext('2d');
+  const img = ctx.createImageData(W, W); const a = img.data; const n = g.n;
+  const val = (arr, i, j) => (arr[i * n + j]?.[hour] ?? 0) / 100;
+  for (let py = 0; py < W; py++) for (let px = 0; px < W; px++) {
+    const fi = (1 - py / (W - 1)) * (n - 1), fj = px / (W - 1) * (n - 1); // row 0 = south
+    const i0 = Math.min(n - 2, Math.floor(fi)), j0 = Math.min(n - 2, Math.floor(fj)); const ti = fi - i0, tj = fj - j0;
+    let R = 0, G = 0, B = 0, A = 0;
+    for (const k of ['high', 'mid', 'low']) {
+      if (!show[k]) continue; const arr = g[k];
+      const v = (val(arr, i0, j0) * (1 - tj) + val(arr, i0, j0 + 1) * tj) * (1 - ti) + (val(arr, i0 + 1, j0) * (1 - tj) + val(arr, i0 + 1, j0 + 1) * tj) * ti;
+      const al = Math.max(0, Math.min(1, (v - 0.1) / 0.8)) * LAYERS[k].maxA; const [r, gg, b] = LAYERS[k].rgb;
+      R = r * al + R * (1 - al); G = gg * al + G * (1 - al); B = b * al + B * (1 - al); A = al + A * (1 - al);
     }
-    if (base) map.removeLayer(base);
-    base = mk[name](); base.addTo(map); base.bringToBack(); baseName = name;
-    const sat = name !== 'map';
-    [borders, labels].forEach(l => { if (sat && !map.hasLayer(l)) l.addTo(map); if (!sat && map.hasLayer(l)) map.removeLayer(l); });
-    if (radar && radarOn) radar.bringToFront();
-    return true;
+    const edge = Math.min(px, py, W - 1 - px, W - 1 - py) / (W * 0.08); const fade = Math.min(1, edge);
+    const o = (py * W + px) * 4; a[o] = R / (A || 1); a[o + 1] = G / (A || 1); a[o + 2] = B / (A || 1); a[o + 3] = A * fade * 255;
+  }
+  ctx.putImageData(img, 0, 0);
+  return cv.toDataURL();
+}
+
+export function makeMap(el, { lat, lon, zoom = 8, overlay = 'sat', interactive = true, maxZoom = 13 } = {}) {
+  const map = L.map(el, { zoomControl: false, dragging: interactive, scrollWheelZoom: interactive, tap: interactive, minZoom: 4, maxZoom, worldCopyJump: true }).setView([lat, lon], zoom);
+  map.attributionControl.setPrefix(false); map.attributionControl.setPosition('topright');
+  const street = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: osmCredit, className: 'osm' }).addTo(map);
+  const photo = () => L.tileLayer(`${GIBS}/VIIRS_NOAA20_CorrectedReflectance_TrueColor/default/${satDate()}/GoogleMapsCompatible_Level9/{z}/{y}/{x}.jpg`, { maxNativeZoom: 9, maxZoom: 13, attribution: `${gibsCredit} (VIIRS photo, ${satDate()})` });
+  const sat = () => {
+    const t = geoTime(), day = sunUp(lon);
+    return new CloudLayer({
+      url: day ? (z, x, y) => `${GIBS}/Himawari_AHI_Band3_Red_Visible_1km/default/${t}/GoogleMapsCompatible_Level7/${z}/${y}/${x}.jpg`
+        : (z, x, y) => `${GIBS}/Himawari_AHI_Band13_Clean_Infrared/default/${t}/GoogleMapsCompatible_Level6/${z}/${y}/${x}.png`,
+      native: day ? 7 : 6, lo: day ? 55 : 115, hi: day ? 165 : 215, maxA: 0.88, maxZoom: 13, className: 'cloudsat', zIndex: 5,
+      attribution: `${gibsCredit} (Himawari ${day ? 'visible' : 'infrared'}, ${istLabel(t)} IST)`
+    });
   };
-  show(layer);
-  // Refresh the near-live layer every 10 minutes while it is shown
-  setInterval(() => { if (baseName === 'live' && document.visibilityState === 'visible') show('live'); }, 10 * 60e3);
+  const st = { sat: null, model: null, radar: null, photo: null, modelOn: false, modelHour: 0, modelShow: { low: true, mid: true, high: true }, grid: null };
+  // Model cloud controls
+  const bar = document.createElement('div'); bar.className = 'modelbar hidden';
+  bar.innerHTML = `<div class="mrow">${Object.entries(LAYERS).map(([k, v]) => `<button data-m="${k}" class="on"><i style="background:rgb(${v.rgb})"></i>${v.name}</button>`).join('')}</div>
+    <div class="mrow"><input type="range" min="0" max="24" step="1" value="0" aria-label="Hours ahead"><span class="mt">Now</span></div>`;
+  el.parentNode.append(bar);
+  const dim = () => el.classList.toggle('dim', !!(st.sat || st.modelOn || st.radar) && !st.photo);
+  async function renderModel() {
+    if (!st.modelOn) return;
+    try { st.grid = await api.cloudGrid(lat, lon); } catch { st.grid = null; }
+    if (!st.grid || !st.modelOn) { bar.querySelector('.mt').textContent = 'Model clouds unavailable'; return; }
+    const g = st.grid; const url = drawModel(g, st.modelHour, st.modelShow);
+    const b = [[g.lat0, g.lon0], [g.lat0 + g.step * (g.n - 1), g.lon0 + g.step * (g.n - 1)]];
+    if (st.model) st.model.setUrl(url); else st.model = L.imageOverlay(url, b, { opacity: 1, className: 'cloudmodel', attribution: 'Model clouds: Open-Meteo' }).addTo(map);
+    bar.querySelector('.mt').textContent = st.modelHour === 0 ? 'Now' : `${fmtTime(g.times[st.modelHour])} (+${st.modelHour} h)`;
+  }
+  bar.querySelector('input').oninput = e => { st.modelHour = +e.target.value; renderModel(); };
+  bar.querySelectorAll('[data-m]').forEach(b => b.onclick = e => { e.stopPropagation(); const k = b.dataset.m; st.modelShow[k] = !st.modelShow[k]; b.classList.toggle('on', st.modelShow[k]); renderModel(); });
+  const regional = () => { if (map.getZoom() > REGION_ZOOM) map.setZoom(REGION_ZOOM - 1); };
+
+  const toggle = async (name, force) => {
+    const on = force ?? !(name === 'model' ? st.modelOn : st[name]);
+    if (name === 'sat') {
+      if (st.sat) { map.removeLayer(st.sat); st.sat = null; }
+      if (on) { if (st.modelOn) await toggle('model', false); st.sat = sat().addTo(map); regional(); }
+    } else if (name === 'model') {
+      st.modelOn = on; bar.classList.toggle('hidden', !on);
+      if (!on && st.model) { map.removeLayer(st.model); st.model = null; }
+      if (on) { if (st.sat) await toggle('sat', false); regional(); await renderModel(); }
+    } else if (name === 'radar') {
+      if (st.radar) { map.removeLayer(st.radar); st.radar = null; }
+      if (on) {
+        try { const tpl = await radarTemplate(); if (!tpl) throw 0; st.radar = L.tileLayer(tpl, { maxNativeZoom: 7, maxZoom: 13, opacity: 0.75, zIndex: 8, attribution: 'Radar: <a href="https://www.rainviewer.com" target="_blank" rel="noopener">RainViewer</a>' }).addTo(map); }
+        catch { dim(); return false; }
+      }
+    } else if (name === 'photo') {
+      if (st.photo) { map.removeLayer(st.photo); st.photo = null; }
+      if (on) { st.photo = photo().addTo(map); st.photo.setZIndex(1); }
+    }
+    dim();
+    return name === 'model' ? st.modelOn : !!st[name];
+  };
+  if (overlay) toggle(overlay, true);
+  // Keep the satellite layer near-live
+  setInterval(() => { if (st.sat && document.visibilityState === 'visible') toggle('sat', true); }, 10 * 60e3);
+
   const dot = L.circleMarker([lat, lon], { radius: 8, color: '#fff', weight: 3, fillColor: '#2f9c9f', fillOpacity: 1 }).addTo(map);
   let center = [lat, lon], centerZoom = zoom, offsetY = 0;
   const ctl = {
-    map, show, dot,
-    setView(a, b, z) { center = [a, b]; if (z != null) centerZoom = z; dot.setLatLng(center); ctl.recentre(); },
+    map, toggle, dot, state: st,
+    setView(a, b, z) { center = [a, b]; lat = a; lon = b; if (z != null) centerZoom = z; dot.setLatLng(center); ctl.recentre(); if (st.modelOn) renderModel(); },
     setOffset(px) { offsetY = px; },
-    recentre() {
-      map.invalidateSize();
-      map.setView(center, centerZoom, { animate: false });
-      if (offsetY) map.panBy([0, offsetY], { animate: false });
-    }
+    recentre() { map.invalidateSize(); map.setView(center, (st.sat || st.modelOn) ? Math.min(centerZoom, REGION_ZOOM) : centerZoom, { animate: false }); if (offsetY) map.panBy([0, offsetY], { animate: false }); }
   };
-  // Recentre button
   const btn = document.createElement('button');
   btn.className = 'recentre'; btn.setAttribute('aria-label', 'Back to my location');
   btn.innerHTML = '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/></svg>';
   btn.onclick = e => { e.stopPropagation(); ctl.recentre(); };
   el.parentNode.append(btn);
-  ctl.button = btn;
   return ctl;
 }
 
-export function layerButtons(ctl, root, initial = 'live') {
-  const btns = [['live', 'Clouds now'], ['colour', 'Colour'], ['radar', 'Radar'], ['map', 'Map']];
-  root.innerHTML = btns.map(([k, t]) => `<button data-k="${k}" class="${k === initial ? 'on' : ''}">${t}</button>`).join('');
+export function layerButtons(ctl, root) {
+  const btns = [['sat', 'Satellite'], ['model', 'Cloud layers'], ['radar', 'Radar'], ['photo', 'Photo']];
+  const sync = () => root.querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.k === 'model' ? ctl.state.modelOn : !!ctl.state[b.dataset.k]));
+  root.innerHTML = btns.map(([k, t]) => `<button data-k="${k}">${t}</button>`).join('');
+  sync();
   root.addEventListener('click', async e => {
     const b = e.target.closest('button'); if (!b) return; e.stopPropagation();
-    const k = b.dataset.k; const ok = await ctl.show(k);
-    if (k === 'radar') { b.classList.toggle('on', !!ok); if (!ok) { b.textContent = 'Radar n/a'; setTimeout(() => b.textContent = 'Radar', 2500); } return; }
-    root.querySelectorAll('button').forEach(x => { if (x.dataset.k !== 'radar') x.classList.toggle('on', x === b); });
+    const ok = await ctl.toggle(b.dataset.k);
+    if (b.dataset.k === 'radar' && ok === false && !ctl.state.radar) { b.textContent = 'Radar n/a'; setTimeout(() => b.textContent = 'Radar', 2500); }
+    sync();
   });
 }

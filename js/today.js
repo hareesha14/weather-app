@@ -76,7 +76,7 @@ function render(b) {
   if (!b) return;
   const s = state.settings, ctx = b.ctx, c = b.fc.current, i = ctx.i0;
   document.querySelector('meta[name=theme-color]').content = '#0f4f58';
-  if (!mapCtl) { mapCtl = makeMap(root.querySelector('#t-map'), { lat: b.lat, lon: b.lon, zoom: 7 }); layerButtons(mapCtl, root.querySelector('#t-layers')); }
+  if (!mapCtl) { mapCtl = makeMap(root.querySelector('#t-map'), { lat: b.lat, lon: b.lon, zoom: 8 }); layerButtons(mapCtl, root.querySelector('#t-layers')); }
   // Keep the dot centred in the part of the map above the panel
   setTimeout(() => { mapCtl.setOffset(root.querySelector('#t-blue').offsetHeight / 2); mapCtl.setView(b.lat, b.lon); }, 50);
   const st = root.querySelector('#t-stale');
