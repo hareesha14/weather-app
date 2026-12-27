@@ -43,7 +43,7 @@ export function showExplore() {
 
 async function show() {
   const s = state.settings; const sheet = root.querySelector('#e-sheet'); const blue = root.querySelector('#e-blue');
-  mapCtl.setView(place.lat, place.lon, 9);
+  mapCtl.setView(place.lat, place.lon, 8);
   blue.innerHTML = `<div class="headrow"><span class="place">${esc(place.name)}</span></div><div class="small" style="opacity:.8;margin-top:6px">Loading…</div>`;
   sheet.innerHTML = '<div class="loading" style="position:relative;padding:30px"><div><div class="spin"></div>Reading the place…</div></div>';
   let b;

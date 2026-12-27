@@ -1,5 +1,5 @@
 // Service worker: keeps the app shell available offline. Weather data is cached by the app itself.
-const V = 'wx-v2';
+const V = 'wx-v3';
 const SHELL = ['./', 'index.html', 'css/app.css', 'manifest.webmanifest', 'vendor/leaflet/leaflet.js', 'vendor/leaflet/leaflet.css',
   'js/app.js', 'js/util.js', 'js/api.js', 'js/rules.js', 'js/ring.js', 'js/map.js', 'js/state.js', 'js/notify.js', 'js/today.js',
   'js/detail.js', 'js/analyse.js', 'js/garden.js', 'js/explore.js', 'js/settings.js', 'data/coast.json', 'icons/icon-192.png'];

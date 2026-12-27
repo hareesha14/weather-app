@@ -59,7 +59,7 @@ export async function airQuality(lat, lon) {
 const CLIM_FULL = ['temperature_2m_max', 'temperature_2m_min', 'precipitation_sum', 'wind_speed_10m_max', 'relative_humidity_2m_mean', 'pressure_msl_mean', 'cloud_cover_mean'];
 const CLIM_CORE = ['temperature_2m_max', 'temperature_2m_min', 'precipitation_sum', 'wind_speed_10m_max'];
 export async function climate(lat, lon) {
-  const key = 'cl.' + k(lat, lon, 1);
+  const key = 'cl2.' + k(lat, lon, 1);
   const cached = cacheGet(key, 90 * 86400e3); if (cached) return cached;
   if (DEMO) { const c = buildNormals(demoHistory()); cacheSet(key, c); return c; }
   const y = new Date().getUTCFullYear() - 1;
@@ -72,7 +72,7 @@ export async function climate(lat, lon) {
   return c;
 }
 
-function pct(arr, p) { const a = arr.filter(v => v != null).sort((x, y) => x - y); if (!a.length) return null; return a[Math.min(a.length - 1, Math.floor(p * a.length))]; }
+function pct(arr, p) { const a = arr.filter(v => v != null).sort((x, y) => x - y); if (!a.length) return null; return round(a[Math.min(a.length - 1, Math.floor(p * a.length))], 0); }
 
 // Normals by month-day ("12-27"), each from the same ±7 day window across all years.
 export function buildNormals(daily) {
