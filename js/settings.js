@@ -57,7 +57,7 @@ export function showSettings({ onboarding = false } = {}) {
     name = name || await api.placeName(lat, lon);
     setSettings({ home: { name, lat: +lat.toFixed(4), lon: +lon.toFixed(4) } });
     toast('Home set to ' + name);
-    go('today'); refreshHome({ force: true }).catch(() => toast('Could not load weather. Check the connection.'));
+    go('today'); refreshHome({ force: true }).catch(e => toast(e.status === 429 ? 'The free weather service limit was reached. It resets tomorrow.' : 'Could not load weather. Check the connection.'));
   };
   root.querySelector('#s-gps').onclick = () => {
     if (!navigator.geolocation) return toast('Location is not available in this browser.');

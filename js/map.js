@@ -1,6 +1,5 @@
 // Map layers: NASA GIBS satellite (clouds), RainViewer radar, OpenStreetMap.
 /* global L */
-import { DEMO } from './api.js';
 
 const GIBS = 'https://gibs.earthdata.nasa.gov/wmts/epsg3857/best';
 const gibsCredit = 'Imagery: <a href="https://earthdata.nasa.gov/gibs" target="_blank" rel="noopener">NASA GIBS</a>';
@@ -28,6 +27,7 @@ async function radarTemplate() {
 export function makeMap(el, { lat, lon, zoom = 8, layer = 'clouds', interactive = true } = {}) {
   const map = L.map(el, { zoomControl: false, attributionControl: true, dragging: interactive, scrollWheelZoom: interactive, tap: interactive, minZoom: 3, maxZoom: 13 }).setView([lat, lon], zoom);
   map.attributionControl.setPrefix(false);
+  map.attributionControl.setPosition('topright');
   const layers = {
     clouds: L.tileLayer(`${GIBS}/VIIRS_NOAA20_CorrectedReflectance_TrueColor/default/${satDate()}/GoogleMapsCompatible_Level9/{z}/{y}/{x}.jpg`, { maxNativeZoom: 9, maxZoom: 13, attribution: gibsCredit + ' (VIIRS, ' + satDate() + ')' }),
     ir: L.tileLayer(`${GIBS}/Himawari_AHI_Band13_Clean_Infrared/default/${irTime()}/GoogleMapsCompatible_Level6/{z}/{y}/{x}.png`, { maxNativeZoom: 6, maxZoom: 13, opacity: 0.85, attribution: gibsCredit + ' (Himawari infrared)' }),
@@ -41,7 +41,7 @@ export function makeMap(el, { lat, lon, zoom = 8, layer = 'clouds', interactive 
       radarOn = !radarOn;
       if (radarOn) {
         try {
-          const tpl = DEMO ? null : await radarTemplate();
+          const tpl = await radarTemplate();
           if (!tpl) throw new Error('no radar');
           layers.radar = L.tileLayer(tpl, { maxNativeZoom: 7, maxZoom: 13, opacity: 0.75, attribution: 'Radar: <a href="https://www.rainviewer.com" target="_blank" rel="noopener">RainViewer</a>' }).addTo(map);
         } catch { radarOn = false; return false; }

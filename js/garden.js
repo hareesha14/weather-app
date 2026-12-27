@@ -5,7 +5,7 @@ import { esc, fmtTime, fmtDay } from './util.js';
 import { notify } from './notify.js';
 
 let root, zone = 'terrace', day = null, last = null;
-const G = { fill: '#1f6b3a', accent: '#7fd49b', track: 'rgba(255,255,255,.22)', halo: 'rgba(255,255,255,.10)', light: true };
+const G = { fill: '#14532d', accent: '#7fd49b', track: 'rgba(255,255,255,.22)', halo: 'rgba(255,255,255,.10)', light: true };
 
 export function initGarden(el) {
   root = el;

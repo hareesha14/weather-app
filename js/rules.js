@@ -258,7 +258,7 @@ export function detailRows(ctx, normals, aq, settings) {
     else reason = day ? 'Daytime heating lowers relative humidity even when moisture stays the same.' : 'Humidity follows the night cooling.';
     reason += ` Dew point ${fmtTemp(Td, s)}°.`;
     const p7 = sameHourPast(ctx, 'relative_humidity_2m'); const r = ring('relative_humidity_2m');
-    rows.push({ key: 'rh', title: 'Humidity', value: RH, unit: '%', min: r.min, max: r.max, cur: RH, rmin: r.min, rmax: r.max, meaning, reason,
+    rows.push({ key: 'rh', title: 'Humidity', value: Math.round(RH), unit: '%', min: Math.round(r.min), max: Math.round(r.max), cur: RH, rmin: r.min, rmax: r.max, meaning, reason,
       tags: [tagText(p7 != null ? RH - p7 : null, '%', 'last 7 days'), n?.rh != null ? tagText(RH - n.rh, '%', 'normal (daily mean)') : null].filter(Boolean),
       warn: n?.rhLo != null && (RH < n.rhLo - 10 || RH > n.rhHi + 10) });
   }

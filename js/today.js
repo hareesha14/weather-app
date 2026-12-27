@@ -7,6 +7,12 @@ import { go } from './app.js';
 
 let root, mapCtl, panel, selDay = null, built = false;
 
+export function showLoadError(msg) {
+  if (!root) return;
+  const head = root.querySelector('#t-head .place');
+  if (head && head.textContent === 'Loading…') { head.textContent = 'No data yet'; root.querySelector('#t-why').innerHTML = `<li>${esc(msg)}</li>`; }
+}
+
 export function initToday(el) {
   root = el;
   root.innerHTML = `

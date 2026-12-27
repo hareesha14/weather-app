@@ -1,5 +1,5 @@
 import { state, refreshHome } from './state.js';
-import { initToday } from './today.js';
+import { initToday, showLoadError } from './today.js';
 import { initDetail } from './detail.js';
 import { initAnalyse, showAnalyse } from './analyse.js';
 import { initGarden } from './garden.js';
@@ -47,7 +47,7 @@ let loading = false;
 async function load() {
   if (loading) return; loading = true;
   try { await refreshHome(); }
-  catch (e) { console.error(e); toast('Could not load the weather. Check the connection.'); }
+  catch (e) { console.error(e); const msg = e.status === 429 ? 'The free weather service limit was reached. It resets tomorrow.' : 'Could not load the weather. Check the connection, then reopen the app to try again.'; toast(msg); showLoadError(msg); }
   finally { loading = false; }
 }
 boot();
