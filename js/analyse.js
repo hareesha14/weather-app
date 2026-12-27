@@ -1,5 +1,7 @@
 // Analyse: Start/Stop sessions that log position, height and readings and note meaningful changes.
-// A web app only runs while it is open, so tracking needs the screen on (we hold a wake lock).
+// In the browser a web app only runs while it is open, so tracking needs the screen on (we hold a wake lock).
+// In the Android app a foreground service keeps GPS running with the screen off, shown by a "Tracking" notification,
+// and the phone's barometer (if it has one) gives measured pressure.
 /* global L */
 import { state } from './state.js';
 import { makeMap, layerButtons } from './map.js';
@@ -7,11 +9,13 @@ import * as api from './api.js';
 import { prep, pressureTrend, terrainKind } from './rules.js';
 import { ring } from './ring.js';
 import { esc, fmtTemp, fmtWind, windUnit, distKm, minOf, maxOf, round, compass8, angDiff, h, fmtTime } from './util.js';
-import { notify } from './notify.js';
+import { notify, askPermission } from './notify.js';
+import { NATIVE, Plugins, baroStart, baroRead, baroStop } from './native.js';
 
 const KEY = 'wx.sessions.v1';
 const LAPSE = 6.5;
-let root, mapCtl, route, sess = null, watchId = null, wake = null, tick = null, busy = false;
+let root, mapCtl, route, sess = null, watchId = null, nativeWatch = null, wake = null, tick = null, busy = false;
+const BG = () => NATIVE && Plugins.BackgroundGeolocation;
 
 const loadSessions = () => { try { return JSON.parse(localStorage.getItem(KEY)) || []; } catch { return []; } };
 const saveSessions = a => { try { localStorage.setItem(KEY, JSON.stringify(a.slice(0, 30))); } catch {} };
@@ -34,7 +38,7 @@ export function showAnalyse() {
 }
 
 function renderIdle() {
-  root.querySelector('#a-blue').innerHTML = `<div class="ready"><div><div class="lbl">Ready</div><div class="sub">Logs your route, height and the weather around you, and notes what changes. Keep the app open while tracking.</div></div><button class="startbtn" id="a-start">Start</button></div>`;
+  root.querySelector('#a-blue').innerHTML = `<div class="ready"><div><div class="lbl">Ready</div><div class="sub">Logs your route, height and the weather around you, and notes what changes. ${BG() ? 'Keeps going with the screen off.' : 'Keep the app open while tracking.'}</div></div><button class="startbtn" id="a-start">Start</button></div>`;
   root.querySelector('#a-start').onclick = start;
   const list = loadSessions();
   root.querySelector('#a-sheet').innerHTML = `<h3>Past sessions</h3>` + (list.length ? `<div class="card">${list.map((s, k) => `
@@ -44,12 +48,34 @@ function renderIdle() {
 }
 
 async function start() {
-  if (!navigator.geolocation) { alert('This phone browser has no location access.'); return; }
-  sess = { start: Date.now(), points: [], notes: [], lastNoteH: null, fc: null, fcAt: 0, fcPos: null, base: null, lastWind: null };
-  try { wake = await navigator.wakeLock?.request('screen'); } catch { wake = null; }
-  document.addEventListener('visibilitychange', rewake);
+  if (!BG() && !navigator.geolocation) { alert('This phone browser has no location access.'); return; }
+  sess = { start: Date.now(), points: [], notes: [], lastNoteH: null, fc: null, fcAt: 0, fcPos: null, base: null, lastWind: null, baro: false, baro0: null };
   route.setLatLngs([]);
-  watchId = navigator.geolocation.watchPosition(onPos, err => addNote(null, 'Location problem', err.message || 'Could not read location.'), { enableHighAccuracy: true, maximumAge: 5000, timeout: 30000 });
+  if (BG()) {
+    // Android 13+ needs notification permission to show the "Tracking" notification that keeps GPS alive.
+    await askPermission();
+    try {
+      nativeWatch = await Plugins.BackgroundGeolocation.addWatcher({
+        backgroundTitle: 'Tracking',
+        backgroundMessage: 'Weather analysis is logging your route. Open the app and tap Stop to end.',
+        requestPermissions: true, stale: false, distanceFilter: 10
+      }, (loc, err) => {
+        if (err) {
+          if (err.code === 'NOT_AUTHORIZED' && sess) {
+            addNote(null, 'Location is not allowed', 'Allow location for Weather analysis to track your route.');
+            if (confirm('Weather analysis needs your location to track. Open its settings now?')) Plugins.BackgroundGeolocation.openSettings();
+          }
+          return;
+        }
+        if (loc && sess) onPos({ timestamp: loc.time || Date.now(), coords: { latitude: loc.latitude, longitude: loc.longitude, altitude: loc.altitude, accuracy: loc.accuracy ?? 30 } });
+      });
+    } catch (e) { addNote(null, 'Could not start tracking', e?.message || 'Location could not be started.'); }
+    sess.baro = await baroStart();
+  } else {
+    try { wake = await navigator.wakeLock?.request('screen'); } catch { wake = null; }
+    document.addEventListener('visibilitychange', rewake);
+    watchId = navigator.geolocation.watchPosition(onPos, err => addNote(null, 'Location problem', err.message || 'Could not read location.'), { enableHighAccuracy: true, maximumAge: 5000, timeout: 30000 });
+  }
   tick = setInterval(() => { renderRunning(); if (Date.now() - sess.fcAt > 10 * 60e3) refreshWeather(true); }, 1000);
   renderRunning();
 }
@@ -65,9 +91,11 @@ async function onPos(p) {
   const c = p.coords; const pt = { t: p.timestamp, lat: c.latitude, lon: c.longitude, gpsAlt: c.altitude, acc: c.accuracy, h: null };
   const prev = sess.points[sess.points.length - 1];
   if (prev && distKm(prev.lat, prev.lon, pt.lat, pt.lon) * 1000 < Math.max(25, c.accuracy * 0.6) && pt.t - prev.t < 60e3) return; // ignore jitter
+  if (sess.baro) pt.baro = await baroRead();
   sess.points.push(pt); route.addLatLng([pt.lat, pt.lon]); mapCtl.setView(pt.lat, pt.lon);
   if (!busy) resolveHeights();
-  if (!sess.fcPos || distKm(sess.fcPos[0], sess.fcPos[1], pt.lat, pt.lon) > 3) refreshWeather();
+  // Timers are slowed down while the screen is off, so new positions also trigger the 10-minute weather refresh.
+  if (!sess.fcPos || distKm(sess.fcPos[0], sess.fcPos[1], pt.lat, pt.lon) > 3 || Date.now() - sess.fcAt > 10 * 60e3) refreshWeather();
 }
 
 async function resolveHeights() {
@@ -109,6 +137,7 @@ function readingsAt(p) {
 function analyse() {
   const pts = sess.points.filter(p => p.h != null); if (!pts.length) return;
   const p = pts[pts.length - 1]; const r = readingsAt(p); if (r) { p.T = r.T; p.P = r.P; p.WS = r.WS; }
+  if (p.baro != null) { p.P = p.baro; baroNotes(p); }
   if (sess.lastNoteH == null) sess.lastNoteH = p.h;
   const dz = p.h - sess.lastNoteH;
   if (Math.abs(dz) >= 100) {
@@ -118,6 +147,24 @@ function analyse() {
     sess.lastNoteH = p.h;
   }
   renderRunning();
+}
+
+// Measured pressure from the phone. Height changes alone move pressure by about 0.12 hPa per metre,
+// so we take that out and look at what is left: that part is the weather.
+function baroNotes(p) {
+  const adj = p.baro + p.h * 0.12;
+  if (!sess.baro0) { sess.baro0 = { adj, t: p.t }; sess.baroRef = { adj, t: p.t }; return; }
+  const ref = sess.baroRef; const hrs = (p.t - ref.t) / 3600e3;
+  if (hrs < 0.5) return;
+  const d = adj - ref.adj; const rate = d / Math.max(hrs, 1) * 3; // hPa per 3 hours
+  if (d <= -1.5 && rate <= -1.5) {
+    addNote(p.t, `Air pressure is falling: ${round(-d, 1)} hPa in ${hrs < 1.5 ? Math.round(hrs * 60) + ' min' : round(hrs, 1) + ' h'}`,
+      'Measured by your phone, with the effect of your height changes taken out. A steady fall often comes before wind, cloud or rain.', rate <= -3);
+    sess.baroRef = { adj, t: p.t };
+  } else if (d >= 1.5 && rate >= 1.5) {
+    addNote(p.t, `Air pressure is rising: ${round(d, 1)} hPa`, 'Measured by your phone. Rising pressure usually means settling, clearer weather.');
+    sess.baroRef = { adj, t: p.t };
+  } else if (hrs > 3) sess.baroRef = { adj, t: p.t };
 }
 
 function weatherNotes(prev, fc, tr, coast) {
@@ -156,15 +203,17 @@ function renderRunning() {
       <div>${ring({ ...B, value: H.cur ?? '–', unit: 'm', cur: H.cur, min: H.min, max: H.max, minLabel: H.min != null ? Math.round(H.min) : '', maxLabel: H.max != null ? Math.round(H.max) : '' })}<div>Height</div></div>
       <div>${ring({ ...B, value: T.cur != null ? fmtTemp(T.cur, s) : '–', unit: '°', cur: T.cur, min: T.min, max: T.max, minLabel: T.min != null ? fmtTemp(T.min, s) : '', maxLabel: T.max != null ? fmtTemp(T.max, s) : '' })}<div>Temp</div></div>
       <div>${ring({ ...B, value: W.cur != null ? fmtWind(W.cur, s) : '–', unit: windUnit(s), cur: W.cur, min: W.min, max: W.max, minLabel: W.min != null ? fmtWind(W.min, s) : '', maxLabel: W.max != null ? fmtWind(W.max, s) : '' })}<div>Wind</div></div>
-      <div>${ring({ ...B, value: P.cur != null ? Math.round(P.cur) : '–', unit: 'hPa', cur: P.cur, min: P.min, max: P.max, minLabel: P.min != null ? Math.round(P.min) : '', maxLabel: P.max != null ? Math.round(P.max) : '' })}<div>Pressure</div></div>
+      <div>${ring({ ...B, value: P.cur != null ? Math.round(P.cur) : '–', unit: 'hPa', cur: P.cur, min: P.min, max: P.max, minLabel: P.min != null ? Math.round(P.min) : '', maxLabel: P.max != null ? Math.round(P.max) : '' })}<div>${sess.baro ? 'Pressure (phone)' : 'Pressure'}</div></div>
     </div>`;
   root.querySelector('#a-stop').onclick = stop;
   root.querySelector('#a-sheet').innerHTML = `<h3>Changes noticed</h3>` + (sess.notes.length ? `<ul class="tl">${sess.notes.map(n => `<li class="${n.warn ? 'warn' : ''}"><div class="t">${new Date(n.t).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' })}: ${esc(n.title)}</div><div class="w">${esc(n.why)}</div></li>`).join('')}</ul>` : `<div class="empty">Nothing yet. Notes appear when height, wind, pressure or temperature change in a meaningful way.</div>`)
-    + `<div class="credit">Temperature and pressure are estimated for your height from the forecast model and the ground height under you, not measured by the phone. Ground heights: Open-Meteo elevation (90 m grid).${!wake ? ' Screen wake lock is not available, so keep the screen on yourself.' : ''}</div>`;
+    + `<div class="credit">${sess.baro ? 'Pressure is measured by your phone at your height. Temperature is estimated for your height from the forecast model and the ground height under you.' : 'Temperature and pressure are estimated for your height from the forecast model and the ground height under you, not measured by the phone.'} Ground heights: Open-Meteo elevation (90 m grid).${BG() ? ' Tracking continues with the screen off.' : !wake ? ' Screen wake lock is not available, so keep the screen on yourself.' : ''}</div>`;
 }
 
 function stop() {
-  navigator.geolocation.clearWatch(watchId); clearInterval(tick); document.removeEventListener('visibilitychange', rewake);
+  if (nativeWatch != null) { Plugins.BackgroundGeolocation.removeWatcher({ id: nativeWatch }).catch(() => {}); nativeWatch = null; baroStop(); }
+  if (watchId != null) { navigator.geolocation.clearWatch(watchId); watchId = null; }
+  clearInterval(tick); document.removeEventListener('visibilitychange', rewake);
   try { wake?.release(); } catch {} wake = null;
   const H = stats('h'), T = stats('T'); const s = state.settings;
   let gain = 0; const hs = sess.points.map(p => p.h).filter(x => x != null); for (let i = 1; i < hs.length; i++) if (hs[i] > hs[i - 1]) gain += hs[i] - hs[i - 1];

@@ -1,5 +1,6 @@
 // Data access. Everything is fetched straight from the phone; no keys, no server.
 import { cacheGet, cacheSet, round, mean } from './util.js';
+import { NATIVE, Plugins } from './native.js';
 
 export const DEMO = new URLSearchParams(location.search).has('demo');
 
@@ -16,6 +17,13 @@ const DAILY = ['weather_code', 'temperature_2m_max', 'temperature_2m_min', 'sunr
   'precipitation_probability_max', 'wind_speed_10m_max', 'wind_direction_10m_dominant', 'et0_fao_evapotranspiration'];
 
 async function getJSON(url, timeoutMs = 20000) {
+  // In the Android app, requests go through the phone's own network stack, which keeps working
+  // while the app is in the background (the WebView slows its own requests down there).
+  if (NATIVE && Plugins.CapacitorHttp) {
+    const r = await Plugins.CapacitorHttp.get({ url, connectTimeout: timeoutMs, readTimeout: timeoutMs, responseType: 'json' });
+    if (r.status < 200 || r.status >= 300) { const e = new Error('HTTP ' + r.status); e.status = r.status; throw e; }
+    return typeof r.data === 'string' ? JSON.parse(r.data) : r.data;
+  }
   const ctl = new AbortController(); const t = setTimeout(() => ctl.abort(), timeoutMs);
   try {
     const r = await fetch(url, { signal: ctl.signal });

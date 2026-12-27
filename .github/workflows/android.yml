@@ -1,0 +1,123 @@
+# Builds the Android app (APK) for free on GitHub and publishes it as a release.
+# Download link that always points at the newest build:
+#   https://github.com/hareesha14/weather-app/releases/latest/download/weather-app.apk
+#
+# Signing (so updates install over the old app):
+# - The signing key is made once by this workflow, encrypted with the repository secret
+#   APP_SIGNING_PASSWORD, and saved as android/signing/release.keystore.enc.
+# - Only the encrypted file is in the repo. Without the secret it is useless, so it is safe in a public repo.
+name: Android app
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: android-build
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      BUILD_NUMBER: ${{ github.run_number }}
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 21
+          cache: gradle
+
+      - name: Android SDK licences and platform
+        run: |
+          SDKM="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$SDKM" --licenses > /dev/null || true
+          "$SDKM" --install "platforms;android-37" > sdk.log 2>&1 || { echo "::warning::sdkmanager could not install android-37 up front; the build will try itself"; tail -5 sdk.log; }
+
+      - name: Copy the web app into the Android project
+        run: |
+          npm ci
+          npm run www
+          npx cap sync android
+
+      - name: Prepare the signing key
+        id: sign
+        env:
+          SIGNING_PASSWORD: ${{ secrets.APP_SIGNING_PASSWORD }}
+        run: |
+          if [ ${#SIGNING_PASSWORD} -lt 12 ]; then
+            echo "::warning title=Signing secret missing::No APP_SIGNING_PASSWORD secret yet, so this build is only a test and is not published."
+            echo "ok=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          ENC=android/signing/release.keystore.enc
+          KS="$RUNNER_TEMP/release.keystore"
+          if [ -f "$ENC" ]; then
+            openssl enc -d -aes-256-cbc -pbkdf2 -iter 600000 -in "$ENC" -out "$KS" -pass env:SIGNING_PASSWORD \
+              || { echo "::error title=Signing key::The saved signing key could not be opened with APP_SIGNING_PASSWORD. Was the secret changed?"; exit 1; }
+          else
+            echo "No signing key yet: making one (this happens only once)."
+            keytool -genkeypair -keystore "$KS" -storetype PKCS12 -alias weather -keyalg RSA -keysize 4096 -validity 36500 \
+              -dname "CN=Weather analysis, O=Personal" -storepass:env SIGNING_PASSWORD -keypass:env SIGNING_PASSWORD
+            openssl enc -aes-256-cbc -pbkdf2 -iter 600000 -salt -in "$KS" -out "$ENC" -pass env:SIGNING_PASSWORD
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add "$ENC"
+            git commit -m "Save the encrypted Android signing key [skip ci]"
+            git push
+          fi
+          echo "SIGNING_KEYSTORE=$KS" >> "$GITHUB_ENV"
+          echo "ok=true" >> "$GITHUB_OUTPUT"
+
+      - name: Build the APK
+        env:
+          SIGNING_PASSWORD: ${{ secrets.APP_SIGNING_PASSWORD }}
+        run: |
+          cd android
+          chmod +x gradlew
+          set -o pipefail
+          ./gradlew --no-daemon assembleRelease 2>&1 | tee "$RUNNER_TEMP/gradle.log"
+          ls app/build/outputs/apk/release/
+          if [ -f app/build/outputs/apk/release/app-release.apk ]; then
+            cp app/build/outputs/apk/release/app-release.apk "$RUNNER_TEMP/weather-app.apk"
+          fi
+
+      - name: Stop here if there is no signing secret
+        if: steps.sign.outputs.ok != 'true'
+        run: |
+          echo "::error title=Add the signing secret::The app built fine but was not published. Add a repository secret named APP_SIGNING_PASSWORD (any text, at least 12 characters) under Settings > Secrets and variables > Actions, then build again."
+          exit 1
+
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="build-${BUILD_NUMBER}"
+          gh release create "$TAG" "$RUNNER_TEMP/weather-app.apk" --target "$GITHUB_SHA" --latest \
+            --title "Android app, build ${BUILD_NUMBER}" \
+            --notes "Download weather-app.apk below and open it on your phone to install or update. Built from commit ${GITHUB_SHA::7}."
+          # Keep only the newest 5 builds.
+          gh release list --limit 100 --json tagName --jq '.[].tagName' | grep '^build-' | sort -t- -k2 -n -r | tail -n +6 \
+            | while read -r t; do gh release delete "$t" --yes --cleanup-tag || true; done
+
+      - name: Show build errors
+        if: failure()
+        run: |
+          LOG="$RUNNER_TEMP/gradle.log"
+          [ -f "$LOG" ] || exit 0
+          grep -n -E "error:|What went wrong|FAILED|Could not|Exception" "$LOG" | head -20 | while IFS= read -r line; do
+            echo "::error title=Build error::${line:0:900}"
+          done
+          awk '/What went wrong/{f=1} f{print} /Try:/{exit}' "$LOG" | head -30 | tr '\n' ' ' | cut -c1-3000 | sed 's/^/::error title=What went wrong::/'

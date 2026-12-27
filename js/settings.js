@@ -2,6 +2,7 @@ import { state, setSettings, refreshHome, notifyListeners } from './state.js';
 import * as api from './api.js';
 import { esc, toast } from './util.js';
 import { askPermission, notify } from './notify.js';
+import { NATIVE } from './native.js';
 import { go } from './app.js';
 
 let root;
@@ -79,7 +80,7 @@ export function showSettings({ onboarding = false } = {}) {
   seg('#s-a', v => setSettings({ alertLevel: v }));
   root.querySelector('#s-follow').onchange = e => { setSettings({ followGps: e.target.checked }); refreshHome().catch(() => {}); };
   root.querySelector('#s-n').onchange = async e => {
-    if (e.target.checked) { const r = await askPermission(); if (r !== 'granted') { e.target.checked = false; toast('Notifications are blocked. Allow them for this app in Chrome.'); return; } }
+    if (e.target.checked) { const r = await askPermission(); if (r !== 'granted') { e.target.checked = false; toast(NATIVE ? 'Notifications are blocked. Allow them for Weather analysis in your phone settings, under Apps.' : 'Notifications are blocked. Allow them for this app in Chrome.'); return; } }
     setSettings({ notify: e.target.checked });
   };
   root.querySelector('#s-test').onclick = async () => {

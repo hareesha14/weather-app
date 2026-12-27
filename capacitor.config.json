@@ -1,0 +1,16 @@
+{
+  "appId": "io.github.hareesha14.weather",
+  "appName": "Weather analysis",
+  "webDir": "www",
+  "android": {
+    "useLegacyBridge": true,
+    "appendUserAgent": "WeatherAnalysisApp/1.0 (personal app)",
+    "backgroundColor": "#0f4f58"
+  },
+  "plugins": {
+    "LocalNotifications": {
+      "smallIcon": "ic_stat_weather",
+      "iconColor": "#1b6870"
+    }
+  }
+}

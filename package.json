@@ -1,0 +1,19 @@
+{
+  "name": "weather-analysis-app",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Android wrapper for the weather analysis web app (Capacitor). The web app itself needs no build.",
+  "scripts": {
+    "www": "node tools/copy-www.mjs",
+    "sync": "node tools/copy-www.mjs && npx cap sync android"
+  },
+  "dependencies": {
+    "@capacitor-community/background-geolocation": "2.0.1",
+    "@capacitor/android": "9.2.1",
+    "@capacitor/core": "9.2.1",
+    "@capacitor/local-notifications": "9.0.1"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "9.2.1"
+  }
+}

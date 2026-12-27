@@ -7,6 +7,7 @@ import { initExplore, showExplore } from './explore.js';
 import { initSettings, showSettings } from './settings.js';
 import { toast } from './util.js';
 import { DEMO } from './api.js';
+import { NATIVE, checkForUpdate } from './native.js';
 
 const screens = ['today', 'detail', 'analyse', 'garden', 'explore', 'settings'];
 let currentScreen = null;
@@ -41,7 +42,8 @@ function boot() {
   if (state.settings.home) load();
   setInterval(() => { if (document.visibilityState === 'visible' && state.settings.home) load(); }, 15 * 60e3);
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && state.settings.home) load(); });
-  if ('serviceWorker' in navigator && !DEMO) navigator.serviceWorker.register('sw.js').catch(() => {});
+  if ('serviceWorker' in navigator && !DEMO && !NATIVE) navigator.serviceWorker.register('sw.js').catch(() => {});
+  if (NATIVE) { document.documentElement.classList.add('native'); setTimeout(() => checkForUpdate(toast), 5000); }
 }
 let loading = false;
 async function load() {

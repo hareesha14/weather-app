@@ -15,3 +15,15 @@ Start/Stop analysis sessions, and an Explore view for any place and date.
 - Map tiles and reverse geocoding: © OpenStreetMap contributors.
 - Coastlines: Natural Earth (public domain), via world-atlas.
 - Map library: Leaflet (BSD-2-Clause). Font: Outfit (SIL OFL) from Google Fonts.
+
+## Android app
+The same app, wrapped with [Capacitor](https://capacitorjs.com) so that Analyse keeps tracking with the screen off
+(a small "Tracking" notification shows while it runs) and can read the phone's own pressure sensor.
+
+- Download the newest build: https://github.com/hareesha14/weather-app/releases/latest/download/weather-app.apk
+- Built for free by GitHub Actions (`.github/workflows/android.yml`) on every push to `main`.
+- The web app stays at the repo root for GitHub Pages; `tools/copy-www.mjs` copies it into the Android build.
+- Signing: the key is made once by the workflow and stored encrypted in `android/signing/`, opened with the
+  repository secret `APP_SIGNING_PASSWORD`. Keep that secret as it is, or later builds won't install over the app.
+- Native extras: background GPS (`@capacitor-community/background-geolocation`), phone notifications
+  (`@capacitor/local-notifications`) and a small barometer plugin (`android/app/src/main/java/.../BarometerPlugin.java`).
