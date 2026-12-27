@@ -29,11 +29,26 @@ async function radarTemplate() {
 // Satellite tiles redrawn as soft white cloud with see-through clear sky.
 // Tiles are always read at the satellite's own resolution and enlarged smoothly, so no hard pixel squares.
 const CloudLayer = L.GridLayer.extend({
-  initialize(opts) { L.setOptions(this, opts); this._cache = new Map(); },
+  initialize(opts) { L.setOptions(this, opts); this._cache = new Map(); this._soft = new Map(); },
   _img(z, x, y) {
     const k = `${z}/${x}/${y}`; if (this._cache.has(k)) return this._cache.get(k);
     const p = new Promise(res => { const im = new Image(); im.crossOrigin = 'anonymous'; im.onload = () => res(im); im.onerror = () => res(null); im.src = this.options.url(z, x, y); });
-    this._cache.set(k, p); if (this._cache.size > 60) this._cache.delete(this._cache.keys().next().value);
+    this._cache.set(k, p); if (this._cache.size > 120) this._cache.delete(this._cache.keys().next().value);
+    return p;
+  },
+  // A native tile blurred together with its 8 neighbours, so the blur has no seams at tile edges.
+  _softTile(z, x, y) {
+    const k = `${z}/${x}/${y}`; if (this._soft.has(k)) return this._soft.get(k);
+    const p = (async () => {
+      const N = 2 ** z; const big = document.createElement('canvas'); big.width = big.height = 768; const b = big.getContext('2d');
+      const ims = await Promise.all([-1, 0, 1].flatMap(dy => [-1, 0, 1].map(dx => (y + dy < 0 || y + dy >= N) ? null : this._img(z, (x + dx + N) % N, y + dy))));
+      if (!ims[4]) return null;
+      ims.forEach((im, i) => { if (im) b.drawImage(im, (i % 3) * 256, Math.floor(i / 3) * 256); });
+      const out = document.createElement('canvas'); out.width = out.height = 256; const o = out.getContext('2d');
+      o.filter = `blur(${this.options.blur}px)`; o.drawImage(big, -256, -256); o.filter = 'none';
+      return out;
+    })();
+    this._soft.set(k, p); if (this._soft.size > 40) this._soft.delete(this._soft.keys().next().value);
     return p;
   },
   createTile(c, done) {
@@ -41,27 +56,22 @@ const CloudLayer = L.GridLayer.extend({
     const n = this.options.native; const dz = Math.max(0, c.z - n); const s = 2 ** dz; const pz = c.z - dz;
     const px = Math.floor(c.x / s), py = Math.floor(c.y / s); const sub = 256 / s;
     const sx = (c.x - px * s) * sub, sy = (c.y - py * s) * sub;
-    this._img(pz, px, py).then(im => {
+    this._softTile(pz, px, py).then(im => {
       if (!im) { done(null, cv); return; }
       const ctx = cv.getContext('2d'); ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'high';
-      // Enlarge in two steps for a softer result
-      if (s >= 4) {
-        const mid = document.createElement('canvas'); mid.width = mid.height = sub * 2; const m = mid.getContext('2d');
-        m.imageSmoothingEnabled = true; m.imageSmoothingQuality = 'high'; m.drawImage(im, sx, sy, sub, sub, 0, 0, sub * 2, sub * 2);
-        ctx.drawImage(mid, 0, 0, sub * 2, sub * 2, 0, 0, 256, 256);
-      } else ctx.drawImage(im, sx, sy, sub, sub, 0, 0, 256, 256);
+      ctx.drawImage(im, sx, sy, sub, sub, 0, 0, 256, 256);
       try {
         const d = ctx.getImageData(0, 0, 256, 256); const a = d.data; const { lo, hi, maxA } = this.options;
         for (let i = 0; i < a.length; i += 4) {
           const r = a[i], g = a[i + 1], b = a[i + 2]; const v = 0.3 * r + 0.59 * g + 0.11 * b; const sat = Math.max(r, g, b) - Math.min(r, g, b);
-          let t = sat > 70 ? 1 : Math.max(0, Math.min(1, (v - lo) / (hi - lo))); t = t * t * (3 - 2 * t);
-          if (sat > 70) { a[i] = 160; a[i + 1] = 225; a[i + 2] = 255; } else { a[i] = a[i + 1] = a[i + 2] = 255; } // very cold storm tops: light blue
+          let t = sat > 60 ? 1 : Math.max(0, Math.min(1, (v - lo) / (hi - lo))); t = t * t * (3 - 2 * t);
+          if (sat > 60) { a[i] = 160; a[i + 1] = 225; a[i + 2] = 255; } else { a[i] = a[i + 1] = a[i + 2] = 255; } // very cold storm tops: light blue
           a[i + 3] = Math.round(t * maxA * 255);
         }
         ctx.putImageData(d, 0, 0);
       } catch { if (!this._plain) { this._plain = true; this.setOpacity(0.55); } } // image not readable: show it lightly as is
       done(null, cv);
-    });
+    }).catch(() => done(null, cv));
     return cv;
   }
 });
@@ -99,7 +109,7 @@ export function makeMap(el, { lat, lon, zoom = 8, overlay = 'sat', interactive =
     return new CloudLayer({
       url: day ? (z, x, y) => `${GIBS}/Himawari_AHI_Band3_Red_Visible_1km/default/${t}/GoogleMapsCompatible_Level7/${z}/${y}/${x}.jpg`
         : (z, x, y) => `${GIBS}/Himawari_AHI_Band13_Clean_Infrared/default/${t}/GoogleMapsCompatible_Level6/${z}/${y}/${x}.png`,
-      native: day ? 7 : 6, lo: day ? 55 : 115, hi: day ? 165 : 215, maxA: 0.88, maxZoom: 13, className: 'cloudsat', zIndex: 5,
+      native: day ? 7 : 6, blur: day ? 1.6 : 4, lo: day ? 55 : 115, hi: day ? 165 : 215, maxA: 0.88, maxZoom: 13, className: 'cloudsat', zIndex: 5,
       attribution: `${gibsCredit} (Himawari ${day ? 'visible' : 'infrared'}, ${istLabel(t)} IST)`
     });
   };
