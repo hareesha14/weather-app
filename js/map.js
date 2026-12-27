@@ -5,9 +5,9 @@ const GIBS = 'https://gibs.earthdata.nasa.gov/wmts/epsg3857/best';
 const gibsCredit = 'Imagery: <a href="https://earthdata.nasa.gov/gibs" target="_blank" rel="noopener">NASA GIBS</a>';
 const osmCredit = '© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a>';
 
-function satDate() { // daily true-colour pass; today's is ready by afternoon UTC
-  const d = new Date(Date.now() - (new Date().getUTCHours() >= 13 ? 0 : 864e5));
-  return d.toISOString().slice(0, 10);
+function satDate() { // daily true-colour image
+  // Tiles for the whole day are only complete several hours after the last pass, so lag by about 20 h.
+  return new Date(Date.now() - 20 * 3600e3).toISOString().slice(0, 10);
 }
 function irTime() { // geostationary infrared every 10 min, about 40 min behind
   const d = new Date(Date.now() - 50 * 60e3); d.setUTCMinutes(Math.floor(d.getUTCMinutes() / 10) * 10, 0, 0);
