@@ -76,7 +76,7 @@ function render(b) {
   if (!b) return;
   const s = state.settings, ctx = b.ctx, c = b.fc.current, i = ctx.i0;
   document.querySelector('meta[name=theme-color]').content = '#0f4f58';
-  if (!mapCtl) { mapCtl = makeMap(root.querySelector('#t-map'), { lat: b.lat, lon: b.lon, zoom: 8 }); layerButtons(mapCtl, root.querySelector('#t-layers')); }
+  if (!mapCtl) { mapCtl = makeMap(root.querySelector('#t-map'), { lat: b.lat, lon: b.lon, zoom: 7 }); layerButtons(mapCtl, root.querySelector('#t-layers')); }
   // Keep the dot centred in the part of the map above the panel
   setTimeout(() => { mapCtl.setOffset(root.querySelector('#t-blue').offsetHeight / 2); mapCtl.setView(b.lat, b.lon); }, 50);
   const st = root.querySelector('#t-stale');
@@ -125,7 +125,7 @@ function renderDay(b) {
   if (!ev.length) { tl.innerHTML = `<li><div class="t">No notable changes</div><div class="w">${d === today ? 'The rest of today follows its normal pattern.' : 'A settled day with its normal pattern.'}</div></li>`; return; }
   tl.innerHTML = ev.map(e => {
     const span = e.endTime ? `${fmtTime(e.time)} to ${fmtTime(e.endTime)}` : `${fmtTime(e.time)}${['breeze', 'lowcloud', 'highcloud', 'rain'].includes(e.kind) ? ' onwards' : ''}`;
-    const nextDay = e.time.slice(0, 10) !== d ? (hourOf(e.time) < 6 ? ' tonight' : ' tomorrow') : '';
-    return `<li class="${e.warn ? 'warn' : ''}"><div class="t">${span}${nextDay}: ${esc(e.title)}</div><div class="w">${esc(e.why)}</div></li>`;
+    const nextDay = e.time.slice(0, 10) !== d ? (hourOf(e.time) < 6 ? 'Tonight, ' : 'Tomorrow, ') : '';
+    return `<li class="${e.warn ? 'warn' : ''}"><div class="t">${nextDay}${span}: ${esc(e.title)}</div><div class="w">${esc(e.why)}</div></li>`;
   }).join('');
 }

@@ -170,3 +170,4 @@ table.cmp td:first-child, table.cmp th:first-child { text-align: left; color: va
 .recentre svg { width: 22px; height: 22px; stroke: currentColor; fill: none; stroke-width: 2; }
 .emap .recentre { top: auto; bottom: 34px; }
 .amap .recentre { top: calc(100px + env(safe-area-inset-top)); }
+.leaflet-tile-pane .vis { filter: brightness(1.45) contrast(1.15); }

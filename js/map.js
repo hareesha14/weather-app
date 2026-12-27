@@ -32,7 +32,7 @@ export function makeMap(el, { lat, lon, zoom = 8, layer = 'live', interactive = 
   map.attributionControl.setPosition('topright');
   const mk = {
     live: () => sunUp(lon)
-      ? L.tileLayer(`${GIBS}/Himawari_AHI_Band3_Red_Visible_1km/default/${geoTime()}/GoogleMapsCompatible_Level7/{z}/{y}/{x}.jpg`, { maxNativeZoom: 7, maxZoom: 12, attribution: `${gibsCredit} (Himawari ${liveLabel(lon)})` })
+      ? L.tileLayer(`${GIBS}/Himawari_AHI_Band3_Red_Visible_1km/default/${geoTime()}/GoogleMapsCompatible_Level7/{z}/{y}/{x}.jpg`, { maxNativeZoom: 7, maxZoom: 12, className: 'vis', attribution: `${gibsCredit} (Himawari ${liveLabel(lon)})` })
       : L.tileLayer(`${GIBS}/Himawari_AHI_Band13_Clean_Infrared/default/${geoTime()}/GoogleMapsCompatible_Level6/{z}/{y}/{x}.png`, { maxNativeZoom: 6, maxZoom: 12, attribution: `${gibsCredit} (Himawari ${liveLabel(lon)})` }),
     colour: () => L.tileLayer(`${GIBS}/VIIRS_NOAA20_CorrectedReflectance_TrueColor/default/${satDate()}/GoogleMapsCompatible_Level9/{z}/{y}/{x}.jpg`, { maxNativeZoom: 9, maxZoom: 12, attribution: `${gibsCredit} (VIIRS true colour, ${satDate()})` }),
     map: () => L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: osmCredit }),
