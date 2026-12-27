@@ -196,7 +196,8 @@ const dur = ms => { const m = Math.floor(ms / 60e3), hh = Math.floor(m / 60); re
 function renderRunning() {
   if (!sess) return; const s = state.settings;
   const el = Date.now() - sess.start; const hh = Math.floor(el / 3600e3), mm = Math.floor(el / 60e3) % 60, ss = Math.floor(el / 1000) % 60;
-  const H = stats('h'), T = stats('T'), W = stats('WS'), P = stats('P');
+  // With the phone's barometer, the pressure ring shows only measured values (not a mix with forecast estimates).
+  const H = stats('h'), T = stats('T'), W = stats('WS'), P = sess.baro && sess.points.some(p => p.baro != null) ? stats('baro') : stats('P');
   const B = { fill: 'rgba(255,255,255,.16)', accent: '#a8e3df', track: 'rgba(255,255,255,.22)', halo: 'rgba(255,255,255,.08)', light: true, size: 76 };
   root.querySelector('#a-blue').innerHTML = `<div class="ready"><div><div class="small" style="opacity:.8">Tracking · ${round(dist(), 1)} km</div><div class="timer">${hh ? hh + ':' : ''}${String(mm).padStart(2, '0')}:${String(ss).padStart(2, '0')}</div></div><button class="stopbtn" id="a-stop">Stop</button></div>
     <div class="rings4">
