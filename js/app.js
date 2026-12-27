@@ -21,7 +21,7 @@ export function go(name, { push = true } = {}) {
   if (name === 'explore') showExplore();
   if (name === 'settings') showSettings({ onboarding: !state.settings.home });
   if (name === 'garden') document.querySelector('meta[name=theme-color]').content = '#1f6b3a';
-  else if (name !== 'today') document.querySelector('meta[name=theme-color]').content = '#1e3fae';
+  else if (name !== 'today') document.querySelector('meta[name=theme-color]').content = '#0f4f58';
   if (push && currentScreen && name !== currentScreen) history.pushState({ s: name }, '', '#' + name);
   currentScreen = name;
 }

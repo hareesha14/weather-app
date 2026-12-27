@@ -27,7 +27,7 @@ export function initGarden(el) {
 }
 
 function render(b) {
-  if (!b || !root) return; last = b;
+  if (!b || !root) return; b = state.homeB || b; last = b;
   const s = state.settings, ctx = b.ctx; const today = todayDate(ctx);
   const dates = ctx.D.time; const ti = dates.indexOf(today); const avail = dates.slice(ti, ti + 4);
   if (!day || !avail.includes(day)) day = today;

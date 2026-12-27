@@ -12,8 +12,8 @@ function arc(a0, a1, r) {
  * cur/min/max are numbers for positioning; value/minLabel/maxLabel are display strings.
  */
 export function ring(o) {
-  const { value = '–', unit = '', cur, min, max, minLabel = min, maxLabel = max, fill = '#1e3fae', accent = '#3a86ff',
-    track = 'rgba(30,63,174,.14)', halo = 'rgba(58,134,255,.12)', size = 92, label = '', dir = null, light = false, labelColor } = o;
+  const { value = '–', unit = '', cur, min, max, minLabel = min, maxLabel = max, fill = '#0f4f58', accent = '#2f9c9f',
+    track = 'rgba(15,79,88,.14)', halo = 'rgba(47,156,159,.12)', size = 92, label = '', dir = null, light = false, labelColor } = o;
   let f = 0;
   if (cur != null && min != null && max != null) f = max > min ? Math.max(0, Math.min(1, (cur - min) / (max - min))) : 0.5;
   const aEnd = START + SWEEP * f;

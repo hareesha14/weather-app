@@ -25,9 +25,9 @@ export function initAnalyse(el) {
 export function showAnalyse() {
   const h0 = state.settings.home;
   if (!mapCtl) {
-    mapCtl = makeMap(root.querySelector('#a-map'), { lat: h0?.lat ?? 20, lon: h0?.lon ?? 78, zoom: 12, layer: 'map' });
+    mapCtl = makeMap(root.querySelector('#a-map'), { lat: h0?.lat ?? 20, lon: h0?.lon ?? 78, zoom: 14, layer: 'map', maxZoom: 17 });
     layerButtons(mapCtl, root.querySelector('#a-layers'), 'map');
-    route = L.polyline([], { color: '#3a86ff', weight: 5, opacity: .9 }).addTo(mapCtl.map);
+    route = L.polyline([], { color: '#1f9ea3', weight: 5, opacity: .9 }).addTo(mapCtl.map);
     if (!sess && navigator.geolocation) navigator.geolocation.getCurrentPosition(p => mapCtl.setView(p.coords.latitude, p.coords.longitude, 14), () => {}, { enableHighAccuracy: true, timeout: 15000 });
   }
   setTimeout(() => mapCtl.map.invalidateSize(), 60);
@@ -150,7 +150,7 @@ function renderRunning() {
   if (!sess) return; const s = state.settings;
   const el = Date.now() - sess.start; const hh = Math.floor(el / 3600e3), mm = Math.floor(el / 60e3) % 60, ss = Math.floor(el / 1000) % 60;
   const H = stats('h'), T = stats('T'), W = stats('WS'), P = stats('P');
-  const B = { fill: 'rgba(255,255,255,.16)', accent: '#ffd25c', track: 'rgba(255,255,255,.22)', halo: 'rgba(255,255,255,.08)', light: true, size: 76 };
+  const B = { fill: 'rgba(255,255,255,.16)', accent: '#a8e3df', track: 'rgba(255,255,255,.22)', halo: 'rgba(255,255,255,.08)', light: true, size: 76 };
   root.querySelector('#a-blue').innerHTML = `<div class="ready"><div><div class="small" style="opacity:.8">Tracking · ${round(dist(), 1)} km</div><div class="timer">${hh ? hh + ':' : ''}${String(mm).padStart(2, '0')}:${String(ss).padStart(2, '0')}</div></div><button class="stopbtn" id="a-stop">Stop</button></div>
     <div class="rings4">
       <div>${ring({ ...B, value: H.cur ?? '–', unit: 'm', cur: H.cur, min: H.min, max: H.max, minLabel: H.min != null ? Math.round(H.min) : '', maxLabel: H.max != null ? Math.round(H.max) : '' })}<div>Height</div></div>

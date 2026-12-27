@@ -7,7 +7,7 @@ import { ring } from './ring.js';
 import { esc, fmtTemp, fmtWind, windUnit, fmtTime, fmtDay, mean, round, minOf, maxOf, distKm } from './util.js';
 
 let root, mapCtl, place = null, date = null, homeB = null;
-const W = { fill: 'rgba(255,255,255,.16)', accent: '#ffd25c', track: 'rgba(255,255,255,.22)', halo: 'rgba(255,255,255,.08)', light: true, size: 76 };
+const W = { fill: 'rgba(255,255,255,.16)', accent: '#a8e3df', track: 'rgba(255,255,255,.22)', halo: 'rgba(255,255,255,.08)', light: true, size: 76 };
 
 export function initExplore(el) {
   root = el;
@@ -87,7 +87,7 @@ async function show() {
   const h0 = s.home;
   if (h0 && distKm(h0.lat, h0.lon, place.lat, place.lon) > 2) {
     try {
-      homeB = state.here && Math.abs(state.here.lat - h0.lat) < 1e-6 ? state.here : await loadBundle(h0.lat, h0.lon, h0.name);
+      homeB = state.homeB || await loadBundle(h0.lat, h0.lon, h0.name);
       const hc = homeB.ctx; const hdi = hc.D.time.indexOf(date); const hn = typicalFor(homeB.normals, date);
       const hv = isFc && hdi >= 0 ? { hi: hc.D.temperature_2m_max[hdi], lo: hc.D.temperature_2m_min[hdi], rain: hc.D.precipitation_probability_max[hdi], rh: round(mean(dayIndices(hc, date).map(i => hc.H.relative_humidity_2m[i])), 0) } : { hi: hn?.tmax, lo: hn?.tmin, rain: hn ? Math.round(hn.rainDays * 100) : null, rh: hn?.rh };
       const pv = isFc ? { hi: ctx.D.temperature_2m_max[di], lo: ctx.D.temperature_2m_min[di], rain: rainP, rh: rhDay } : { hi: n?.tmax, lo: n?.tmin, rain: rainP, rh: n?.rh };

@@ -16,6 +16,7 @@ export function showSettings({ onboarding = false } = {}) {
     <div class="card">
       <div id="s-home" class="${s.home ? '' : 'muted'}">${s.home ? `<b>${esc(s.home.name)}</b><div class="small muted">${s.home.lat.toFixed(3)}, ${s.home.lon.toFixed(3)}</div>` : 'Not set yet'}</div>
       <div class="btnrow" style="margin-top:10px"><button class="btn" id="s-gps">Use my location</button></div>
+      ${onboarding ? '' : `<label class="checks" style="margin-top:12px"><span><input type="checkbox" id="s-follow" ${s.followGps !== false ? 'checked' : ''}> Today shows where I am right now (GPS)</span></label><div class="small muted">Garden always uses the home place.</div>`}
       <div class="field" style="margin:12px 0 0"><label for="s-q">Or search</label><input type="search" id="s-q" placeholder="Town or area" autocomplete="off"></div>
       <ul class="results hidden" id="s-res"></ul>
     </div>
@@ -76,6 +77,7 @@ export function showSettings({ onboarding = false } = {}) {
   seg('#s-t', v => setSettings({ units: { ...state.settings.units, temp: v } }));
   seg('#s-w', v => setSettings({ units: { ...state.settings.units, wind: v } }));
   seg('#s-a', v => setSettings({ alertLevel: v }));
+  root.querySelector('#s-follow').onchange = e => { setSettings({ followGps: e.target.checked }); refreshHome().catch(() => {}); };
   root.querySelector('#s-n').onchange = async e => {
     if (e.target.checked) { const r = await askPermission(); if (r !== 'granted') { e.target.checked = false; toast('Notifications are blocked. Allow them for this app in Chrome.'); return; } }
     setSettings({ notify: e.target.checked });

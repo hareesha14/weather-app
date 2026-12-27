@@ -33,6 +33,7 @@ export const defaults = {
   home: null, // {name, lat, lon}
   units: { temp: 'C', wind: 'kmh' },
   alertLevel: 'normal', // fewer | normal | more
+  followGps: true,
   notify: false,
   zones: {
     terrace: { name: 'Covered terrace', covered: true, open: { N: true, E: true, S: false, W: false }, sunFrom: 7, sunTo: 11 },

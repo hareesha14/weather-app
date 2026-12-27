@@ -4,7 +4,7 @@ import { ring } from './ring.js';
 import { esc } from './util.js';
 import { go } from './app.js';
 
-const SHADES = ['#16307f', '#1e3fae', '#2f5bd3', '#1e3fae'];
+const SHADES = ['#0c4049', '#0f4f58', '#1f6f76', '#0f4f58'];
 let root;
 export function initDetail(el) {
   root = el;
