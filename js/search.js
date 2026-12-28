@@ -21,13 +21,13 @@ function merge(lists) {
 
 export function attachSearch(input, list, onPick, { placeholder } = {}) {
   if (placeholder) input.placeholder = placeholder;
-  let tmr, seq = 0, results = [], deepDone = '';
+  let tmr, seq = 0, results = [], deepDone = '', deepFailed = false;
   const near = () => { const h = state.here || state.settings.home; return h ? { lat: h.lat, lon: h.lon } : null; };
   const draw = (term, busy) => {
     const rows = results.map((p, k) => `<li data-k="${k}"><b>${esc(p.name)}</b> <span class="muted small">${esc(p.sub || '')}</span></li>`);
     if (busy) rows.push('<li class="muted">Searching…</li>');
     else if (deepDone !== term) rows.push(`<li data-deep="1" class="deep">${results.length ? 'More: search streets, areas and landmarks' : `No quick matches. Tap to search streets and areas for “${esc(term)}”`}</li>`);
-    else if (!results.length) rows.push('<li class="muted">No places found. Try adding the city, e.g. “Indiranagar, Bengaluru”.</li>');
+    else if (!results.length) rows.push(deepFailed ? '<li class="muted">The street search service is busy. Try again in a minute.</li>' : '<li class="muted">No places found. Try adding the city, e.g. “Indiranagar, Bengaluru”.</li>');
     list.innerHTML = rows.join('');
     list.classList.remove('hidden');
   };
@@ -42,10 +42,10 @@ export function attachSearch(input, list, onPick, { placeholder } = {}) {
   }
   async function deep(term) {
     const my = ++seq; draw(term, true);
-    let found = [];
-    try { found = await api.searchNominatim(term, near()); } catch { /* keep what we have */ }
+    let found = [], failed = false;
+    try { found = await api.searchNominatim(term, near()); } catch { failed = true; }
     if (my !== seq) return;
-    deepDone = term;
+    deepDone = term; deepFailed = failed;
     results = merge([found, results]);
     draw(term, false);
   }
