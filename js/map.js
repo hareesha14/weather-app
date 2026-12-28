@@ -5,7 +5,8 @@
 // - Photo: daily true-colour satellite photo (NASA GIBS, VIIRS) instead of the street map.
 /* global L */
 import * as api from './api.js';
-import { fmtTime } from './util.js';
+import { fmtTime, toast } from './util.js';
+import { NATIVE, Plugins } from './native.js';
 
 const GIBS = 'https://gibs.earthdata.nasa.gov/wmts/epsg3857/best';
 const gibsCredit = 'Imagery: <a href="https://earthdata.nasa.gov/gibs" target="_blank" rel="noopener">NASA GIBS</a>';
@@ -18,13 +19,46 @@ function sunUp(lon) { const solar = (new Date().getUTCHours() + new Date().getUT
 function istLabel(t) { return new Date(new Date(t).getTime() + 5.5 * 3600e3).toISOString().slice(11, 16); }
 
 let rvCache = null;
-async function radarTemplate() {
-  if (rvCache && Date.now() - rvCache.t < 5 * 60e3) return rvCache.url;
-  const j = await (await fetch('https://api.rainviewer.com/public/weather-maps.json')).json();
+async function radarFrame() {
+  if (rvCache && Date.now() - rvCache.at < 5 * 60e3) return rvCache;
+  const j = await api.getJSON('https://api.rainviewer.com/public/weather-maps.json', 15000);
   const frames = j.radar?.past || []; if (!frames.length) return null;
-  const url = `${j.host}${frames[frames.length - 1].path}/256/{z}/{x}/{y}/2/1_1.png`;
-  rvCache = { t: Date.now(), url }; return url;
+  const f = frames[frames.length - 1];
+  rvCache = { at: Date.now(), host: j.host, path: f.path, time: f.time * 1000, url: `${j.host}${f.path}/256/{z}/{x}/{y}/2/1_1.png` };
+  return rvCache;
 }
+
+// Loads a tile so its pixels can be read (in the Android app through the phone's own network stack).
+async function readableImage(url) {
+  let src = url;
+  if (NATIVE && Plugins.CapacitorHttp) {
+    const r = await Plugins.CapacitorHttp.get({ url, responseType: 'blob' });
+    if (r.status !== 200 || typeof r.data !== 'string') throw new Error('tile ' + r.status);
+    src = 'data:image/png;base64,' + r.data;
+  }
+  return await new Promise((res, rej) => { const im = new Image(); im.crossOrigin = 'anonymous'; im.onload = () => res(im); im.onerror = rej; im.src = src; });
+}
+function pixels(im) { const c = document.createElement('canvas'); c.width = c.height = 256; const x = c.getContext('2d'); x.drawImage(im, 0, 0, 256, 256); return x.getImageData(0, 0, 256, 256).data; }
+
+// Is this place inside radar range, and is any rain showing within about 150 km?
+async function radarCheck(frame, lat, lon) {
+  const z = 6, n = 2 ** z;
+  const fx = (lon + 180) / 360 * n; const r = lat * Math.PI / 180;
+  const fy = (1 - Math.log(Math.tan(r) + 1 / Math.cos(r)) / Math.PI) / 2 * n;
+  const tx = Math.floor(fx), ty = Math.floor(fy), px = Math.floor((fx - tx) * 256), py = Math.floor((fy - ty) * 256);
+  const [cov, rad] = await Promise.all([
+    readableImage(`${frame.host}/v2/coverage/0/256/${z}/${tx}/${ty}/0/0_0.png`).then(pixels),
+    readableImage(`${frame.host}${frame.path}/256/${z}/${tx}/${ty}/2/1_1.png`).then(pixels)
+  ]);
+  const covered = cov[(py * 256 + px) * 4 + 3] < 60; // the coverage map is dark outside radar range
+  const R = Math.round(150 / (40075 * Math.cos(r) / n / 256)); // 150 km in pixels
+  let rain = false;
+  for (let y = Math.max(0, py - R); y < Math.min(256, py + R) && !rain; y++)
+    for (let x = Math.max(0, px - R); x < Math.min(256, px + R); x++)
+      if ((x - px) ** 2 + (y - py) ** 2 <= R * R && rad[(y * 256 + x) * 4 + 3] > 40) { rain = true; break; }
+  return { covered, rain };
+}
+const hhmm = t => new Date(t).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' });
 
 // Satellite tiles redrawn as soft white cloud with see-through clear sky.
 // Tiles are always read at the satellite's own resolution and enlarged smoothly, so no hard pixel squares.
@@ -145,8 +179,16 @@ export function makeMap(el, { lat, lon, zoom = 8, overlay = 'sat', interactive =
     } else if (name === 'radar') {
       if (st.radar) { map.removeLayer(st.radar); st.radar = null; }
       if (on) {
-        try { const tpl = await radarTemplate(); if (!tpl) throw 0; st.radar = L.tileLayer(tpl, { maxNativeZoom: 7, maxZoom: 13, opacity: 0.75, zIndex: 8, attribution: 'Radar: <a href="https://www.rainviewer.com" target="_blank" rel="noopener">RainViewer</a>' }).addTo(map); }
-        catch { dim(); return false; }
+        let frame;
+        try { frame = await radarFrame(); if (!frame) throw 0; st.radar = L.tileLayer(frame.url, { maxNativeZoom: 7, maxZoom: 13, opacity: 0.8, zIndex: 8, attribution: `Radar: <a href="https://www.rainviewer.com" target="_blank" rel="noopener">RainViewer</a> (${hhmm(frame.time)})` }).addTo(map); }
+        catch { dim(); toast('The rain radar could not be loaded just now. Try again in a few minutes.'); return false; }
+        if (map.getZoom() > 8) map.setView(map.getCenter(), 8, { animate: false });
+        const c = map.getCenter();
+        radarCheck(frame, c.lat, c.lng).then(({ covered, rain }) => {
+          if (!st.radar) return;
+          if (!covered) toast('Rain radar does not reach this area. Satellite and Cloud layers still show the clouds.', 6000);
+          else if (!rain) toast(`No rain on the radar within about 150 km (scan at ${hhmm(frame.time)}). Rain shows here in blue when it comes.`, 6000);
+        }).catch(() => { /* could not read the tiles: show the layer without a note */ });
       }
     } else if (name === 'photo') {
       if (st.photo) { map.removeLayer(st.photo); st.photo = null; }

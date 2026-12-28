@@ -4,7 +4,7 @@
   "webDir": "www",
   "android": {
     "useLegacyBridge": true,
-    "appendUserAgent": "WeatherAnalysisApp/1.0 (personal app)",
+    "appendUserAgent": "WeatherAnalysisApp/1.3 (personal weather app; https://github.com/hareesha14/weather-app)",
     "backgroundColor": "#0f4f58"
   },
   "plugins": {

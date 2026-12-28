@@ -3,19 +3,10 @@ export const NATIVE = !!window.Capacitor?.isNativePlatform?.();
 export const Plugins = (NATIVE && window.Capacitor.Plugins) || {};
 
 // Small stable number from a text key (notification ids must be 32-bit ints).
-export function idFor(key) { let h = 0; for (const c of String(key)) h = (h * 31 + c.charCodeAt(0)) | 0; return Math.abs(h) % 2000000000 + 1; }
+// Identifies the app to free map and place-name services, as their usage rules ask.
+export const APP_UA = 'WeatherAnalysisApp/1.3 (personal weather app; https://github.com/hareesha14/weather-app)';
 
-// Barometer: the phone's own air-pressure sensor, if it has one.
-let baroOn = false;
-export async function baroStart() {
-  if (!NATIVE || !Plugins.Barometer) return false;
-  try { const { available } = await Plugins.Barometer.isAvailable(); if (!available) return false; await Plugins.Barometer.start(); baroOn = true; return true; } catch { return false; }
-}
-export async function baroRead() {
-  if (!baroOn) return null;
-  try { const r = await Plugins.Barometer.getLatest(); return r && r.pressure != null && Date.now() - r.time < 60e3 ? r.pressure : null; } catch { return null; }
-}
-export async function baroStop() { if (baroOn) { baroOn = false; try { await Plugins.Barometer.stop(); } catch {} } }
+export function idFor(key) { let h = 0; for (const c of String(key)) h = (h * 31 + c.charCodeAt(0)) | 0; return Math.abs(h) % 2000000000 + 1; }
 
 // Tells the user once when a newer Android build has been published on GitHub.
 export async function checkForUpdate(toast) {

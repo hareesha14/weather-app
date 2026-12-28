@@ -1,6 +1,6 @@
 // Data access. Everything is fetched straight from the phone; no keys, no server.
 import { cacheGet, cacheSet, round, mean } from './util.js';
-import { NATIVE, Plugins } from './native.js';
+import { NATIVE, Plugins, APP_UA } from './native.js';
 
 export const DEMO = new URLSearchParams(location.search).has('demo');
 
@@ -16,11 +16,11 @@ const CURRENT = ['temperature_2m', 'relative_humidity_2m', 'apparent_temperature
 const DAILY = ['weather_code', 'temperature_2m_max', 'temperature_2m_min', 'sunrise', 'sunset', 'uv_index_max', 'precipitation_sum',
   'precipitation_probability_max', 'wind_speed_10m_max', 'wind_direction_10m_dominant', 'et0_fao_evapotranspiration'];
 
-async function getJSON(url, timeoutMs = 20000) {
+export async function getJSON(url, timeoutMs = 20000) {
   // In the Android app, requests go through the phone's own network stack, which keeps working
   // while the app is in the background (the WebView slows its own requests down there).
   if (NATIVE && Plugins.CapacitorHttp) {
-    const r = await Plugins.CapacitorHttp.get({ url, connectTimeout: timeoutMs, readTimeout: timeoutMs, responseType: 'json' });
+    const r = await Plugins.CapacitorHttp.get({ url, headers: { 'User-Agent': APP_UA, Accept: 'application/json' }, connectTimeout: timeoutMs, readTimeout: timeoutMs, responseType: 'json' });
     if (r.status < 200 || r.status >= 300) { const e = new Error('HTTP ' + r.status); e.status = r.status; throw e; }
     return typeof r.data === 'string' ? JSON.parse(r.data) : r.data;
   }
@@ -148,14 +148,21 @@ export async function placeName(lat, lon) {
   const key = 'rg.' + k(lat, lon, 2);
   const c = cacheGet(key); if (c) return c;
   if (DEMO) return 'Bengaluru';
-  try {
+  let out = null;
+  try { // OpenStreetMap Nominatim (low volume, cached; the Android app sends its own name as the rules ask)
     const d = await getJSON(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&zoom=14&accept-language=en&lat=${lat.toFixed(4)}&lon=${lon.toFixed(4)}`, 10000);
     const a = d.address || {};
-    const name = a.suburb || a.neighbourhood || a.village || a.town || a.city_district || a.city || a.county || d.name || 'Here';
+    const name = a.suburb || a.neighbourhood || a.quarter || a.village || a.town || a.city_district || a.city || a.county || d.name;
     const city = a.city || a.town || a.state_district || '';
-    const out = city && city !== name ? `${name}, ${city}` : name;
-    cacheSet(key, out); return out;
-  } catch { return `${lat.toFixed(2)}, ${lon.toFixed(2)}`; }
+    if (name) out = city && city !== name ? `${name}, ${city}` : name;
+  } catch { /* try the next service */ }
+  if (!out) try { // BigDataCloud free reverse geocoding (for apps looking up the phone's own position)
+    const d = await getJSON(`https://api.bigdatacloud.net/data/reverse-geocode-client?latitude=${lat.toFixed(4)}&longitude=${lon.toFixed(4)}&localityLanguage=en`, 10000);
+    const name = d.locality || d.city; const city = d.city && d.city !== name ? d.city : '';
+    if (name) out = city ? `${name}, ${city}` : name;
+  } catch { /* fall through */ }
+  if (out) { cacheSet(key, out); return out; }
+  return 'Your location';
 }
 
 // Ground height around a point, to judge hilltop / valley / slope.
