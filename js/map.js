@@ -188,7 +188,7 @@ export function makeMap(el, { lat, lon, zoom = 8, overlay = 'sat', interactive =
           if (!st.radar) return;
           if (!covered) toast('Rain radar does not reach this area. Satellite and Cloud layers still show the clouds.', 6000);
           else if (!rain) toast(`No rain on the radar within about 150 km (scan at ${hhmm(frame.time)}). Rain shows here in blue when it comes.`, 6000);
-        }).catch(() => { /* could not read the tiles: show the layer without a note */ });
+        }).catch(() => { if (st.radar) toast('Rain shows in blue on the radar. If nothing appears, there is no rain near you right now.', 5000); });
       }
     } else if (name === 'photo') {
       if (st.photo) { map.removeLayer(st.photo); st.photo = null; }

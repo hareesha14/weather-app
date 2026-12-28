@@ -20,7 +20,7 @@ const INTERVAL = 30; // seconds between readings
 const LAPSE = 6.5;
 const REC = () => NATIVE && Plugins.Recorder;
 let root, mapCtl, route, sess = null, watchId = null, wake = null, tick = null, pullTimer = null, sampler = null;
-let lastFix = null, pulling = false, pullAgain = false, processing = false, processAgain = false, saveT = null, recStatus = null, listening = false, sheetSig = '';
+let lastFix = null, pulling = false, pullAgain = false, processing = false, processAgain = false, saveT = null, recStatus = null, listening = false, sheetSig = '', blueSig = '';
 
 const loadSessions = () => { try { return JSON.parse(localStorage.getItem(KEY)) || []; } catch { return []; } };
 const saveSessions = a => { try { localStorage.setItem(KEY, JSON.stringify(a.slice(0, 30))); } catch {} };
@@ -274,7 +274,8 @@ function modelAt(t) {
 }
 
 function analysePoint(p) {
-  const h = p.h ?? sess.lastH; if (p.h != null) sess.lastH = p.h;
+  if (p.h != null) sess.lastH = p.h;
+  const h = p.h ?? sess.lastH ?? sess.ctx?.elev ?? null; // no GPS fix yet: use the forecast place's height
   const m = modelAt(p.t);
   if (m && h != null && m.T != null) {
     const dz = h - (sess.ctx.elev ?? h);
@@ -375,8 +376,16 @@ function renderRunning(force = false) {
   const H = stats('h'), T = stats('T'), W = stats('WS'), P = useBaro ? stats('baro') : stats('P');
   const last = sess.points[sess.points.length - 1];
   const ago = last ? Math.round((Date.now() - last.t) / 60e3) : null;
+  const timerTxt = `${hh ? hh + ':' : ''}${String(mm).padStart(2, '0')}:${String(ss).padStart(2, '0')}`;
+  const agoTxt = last ? (ago < 1 ? 'Last reading just now' : `Last reading ${ago} min ago`) : 'Waiting for the first reading…';
+  // Only the clock changes every second; the rest is redrawn when there is new data, so Stop stays easy to tap.
+  const bsig = `${sess.points.length}|${sess.done}|${useBaro}`;
+  if (!force && bsig === blueSig && root.querySelector('#a-timer')) {
+    root.querySelector('#a-timer').textContent = timerTxt; root.querySelector('#a-ago').textContent = agoTxt;
+  } else {
+  blueSig = bsig;
   const B = { fill: 'rgba(255,255,255,.16)', accent: '#a8e3df', track: 'rgba(255,255,255,.22)', halo: 'rgba(255,255,255,.08)', light: true, size: 76 };
-  root.querySelector('#a-blue').innerHTML = `<div class="ready"><div><div class="small" style="opacity:.8">Tracking · ${round(dist(), 1)} km · ${sess.points.length} readings</div><div class="timer">${hh ? hh + ':' : ''}${String(mm).padStart(2, '0')}:${String(ss).padStart(2, '0')}</div><div class="small" style="opacity:.75">${last ? (ago < 1 ? 'Last reading just now' : `Last reading ${ago} min ago`) : 'Waiting for the first reading…'}</div></div><button class="stopbtn" id="a-stop">Stop</button></div>
+  root.querySelector('#a-blue').innerHTML = `<div class="ready"><div><div class="small" style="opacity:.8">Tracking · ${round(dist(), 1)} km · ${sess.points.length} readings</div><div class="timer" id="a-timer">${timerTxt}</div><div class="small" style="opacity:.75" id="a-ago">${agoTxt}</div></div><button class="stopbtn" id="a-stop">Stop</button></div>
     <div class="rings4">
       <div>${ring({ ...B, value: H.cur ?? '–', unit: 'm', cur: H.cur, min: H.min, max: H.max, minLabel: H.min != null ? Math.round(H.min) : '', maxLabel: H.max != null ? Math.round(H.max) : '' })}<div>Height</div></div>
       <div>${ring({ ...B, value: T.cur != null ? fmtTemp(T.cur, s) : '–', unit: '°', cur: T.cur, min: T.min, max: T.max, minLabel: T.min != null ? fmtTemp(T.min, s) : '', maxLabel: T.max != null ? fmtTemp(T.max, s) : '' })}<div>Temp</div></div>
@@ -384,6 +393,7 @@ function renderRunning(force = false) {
       <div>${ring({ ...B, value: P.cur != null ? Math.round(P.cur) : '–', unit: 'hPa', cur: P.cur, min: P.min, max: P.max, minLabel: P.min != null ? Math.round(P.min) : '', maxLabel: P.max != null ? Math.round(P.max) : '' })}<div>${useBaro ? 'Pressure (phone)' : 'Pressure'}</div></div>
     </div>`;
   root.querySelector('#a-stop').onclick = () => stop();
+  }
   // The sheet below is rebuilt only when it changes, so its buttons stay tappable.
   const tipBatt = REC() && recStatus && !recStatus.batteryUnrestricted, tipLoc = REC() && recStatus && !recStatus.bgLocation;
   const sig = `${sess.notes.length}|${sess.notes[0]?.t}|${tipBatt}|${tipLoc}|${useBaro}|${!!wake}`;
