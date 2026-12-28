@@ -31,7 +31,7 @@ export function heatIsland(bu, isDay) {
   const perKm2 = bu.buildings / 0.503;
   let night = perKm2 < 150 ? 0 : perKm2 < 600 ? 0.5 : perKm2 < 1500 ? 1 : perKm2 < 3000 ? 1.7 : 2.5;
   if (bu.green >= 10) night -= 0.5; else if (bu.green >= 5) night -= 0.25;
-  night = Math.max(0, night);
+  night = round(Math.max(0, night), 1);
   const now = isDay ? round(night * 0.45, 1) : night;
   const level = night >= 1.7 ? 'high' : night >= 1 ? 'moderate' : night > 0 ? 'low' : 'none';
   return { night, now, level, buildings: bu.buildings, green: bu.green };
@@ -149,7 +149,7 @@ export function tripHead(res, s) {
   const warn = res.pts.flatMap(p => p.warns.filter(w => w.warn).map(w => ({ ...w, p })));
   const d = res.pts[res.pts.length - 1];
   const verdict = !warn.length ? 'All clear for this trip' : warn.length === 1 ? `Watch for: ${warn[0].t.toLowerCase()} at ${warn[0].p.short}` : `${warn.length} things to watch on the way`;
-  return `<div class="headrow"><span class="place">${esc(d.short)}</span><span class="dot">·</span><span class="big">${d.street?.T != null ? fmtTemp(d.street.T, s) : fmtTemp(d.v.T, s)}°</span><span class="dot">·</span><span class="alt">${res.km}<span class="unit">km</span></span></div>
+  return `<div class="headrow"><span class="place">${esc(d.short)}</span><span class="dot">·</span><span class="big">${d.street?.T != null ? fmtTemp(d.street.T, s) : fmtTemp(d.v.T, s)}°</span><span class="dot">·</span><span class="alt">${res.km >= 20 ? Math.round(res.km) : res.km}<span class="unit">km</span></span></div>
     <div class="small" style="opacity:.85;margin-top:4px">About ${res.min < 60 ? res.min + ' min' : Math.floor(res.min / 60) + ' h ' + (res.min % 60) + ' min'} by road${res.route.roads?.length ? ' via ' + esc(res.route.roads.slice(0, 2).join(' and ')) : ''}. Arrive about ${clock(d.eta)}.</div>
     <div class="verdict ${warn.length ? 'warn' : ''}">${esc(verdict)}</div>`;
 }
