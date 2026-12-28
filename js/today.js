@@ -4,8 +4,10 @@ import { timeline, whyNow, todayDate, pressureTrend, dayIndices } from './rules.
 import { esc, fmtTemp, fmtWind, windUnit, fmtTime, fmtDay, maxOf, minOf, hourOf, compass8 } from './util.js';
 import { alertFromTimeline } from './notify.js';
 import { go } from './app.js';
+import { makeSlider } from './slide.js';
+import { stormSigns, stormAlert } from './storm.js';
 
-let root, mapCtl, panel, selDay = null, built = false;
+let root, mapCtl, panel, slider, selDay = null, built = false;
 
 export function showLoadError(msg) {
   if (!root) return;
@@ -24,7 +26,7 @@ export function initToday(el) {
       <div class="blue" id="t-blue">
         <div class="handle"></div>
         <div class="headrow" id="t-head"><span class="place">Loading…</span></div>
-        <div class="strip" id="t-strip" role="button" aria-label="Open detailed view"></div>
+        <div class="strip nodrag" id="t-strip" role="button" aria-label="Open detailed view"></div>
         <ul class="why" id="t-why"></ul>
       </div>
       <div class="sheet" id="t-sheet">
@@ -38,38 +40,8 @@ export function initToday(el) {
   root.querySelector('#t-set').onclick = () => go('settings');
   root.querySelector('#t-strip').onclick = e => { e.stopPropagation(); go('detail'); };
   panel = root.querySelector('#t-panel');
-  setupDrag();
+  slider = makeSlider(panel, root.querySelector('#t-blue'), root.querySelector('#t-sheet'));
   onData(render);
-}
-
-function collapsedOffset() {
-  const blue = root.querySelector('#t-blue');
-  return Math.max(0, panel.offsetHeight - blue.offsetHeight);
-}
-let expanded = false;
-function setPanel(exp) {
-  expanded = exp;
-  panel.style.transform = exp ? 'translateY(0)' : `translateY(${collapsedOffset()}px)`;
-}
-function setupDrag() {
-  const blue = root.querySelector('#t-blue');
-  let y0 = null, base = 0, moved = false;
-  blue.addEventListener('pointerdown', e => { if (e.target.closest('#t-strip')) return; y0 = e.clientY; base = expanded ? 0 : collapsedOffset(); moved = false; panel.classList.add('dragging'); blue.setPointerCapture(e.pointerId); });
-  blue.addEventListener('pointermove', e => {
-    if (y0 == null) return; const dy = e.clientY - y0; if (Math.abs(dy) > 6) moved = true;
-    const t = Math.max(0, Math.min(collapsedOffset(), base + dy)); panel.style.transform = `translateY(${t}px)`;
-  });
-  const end = e => {
-    if (y0 == null) return; panel.classList.remove('dragging');
-    const dy = e.clientY - y0; y0 = null;
-    if (!moved) setPanel(!expanded); else setPanel(dy < 0 ? (Math.abs(dy) > 40 ? true : expanded) : (dy > 40 ? false : expanded));
-  };
-  blue.addEventListener('pointerup', end); blue.addEventListener('pointercancel', end);
-  // swipe down on the sheet top to collapse
-  const sheet = root.querySelector('#t-sheet'); let sy = null;
-  sheet.addEventListener('touchstart', e => { sy = sheet.scrollTop <= 0 ? e.touches[0].clientY : null; }, { passive: true });
-  sheet.addEventListener('touchmove', e => { if (sy != null && e.touches[0].clientY - sy > 70) { setPanel(false); sy = null; } }, { passive: true });
-  window.addEventListener('resize', () => setPanel(expanded));
 }
 
 function render(b) {
@@ -94,7 +66,12 @@ function render(b) {
     <div class="s"><b>${Math.round(H.uv_index?.[i] ?? 0)}</b><span>UV</span></div>
     <div class="s"><b>${Math.round(c.pressure_msl)}<span class="unit">${arrow}</span></b><span>Pressure</span></div>
     <div class="go">›</div>`;
-  root.querySelector('#t-why').innerHTML = whyNow(ctx, b.normals, s).map(t => `<li>${esc(t)}</li>`).join('');
+  const signs = stormSigns(ctx);
+  const extra = streetLines(b, s);
+  root.querySelector('#t-why').innerHTML = signs.map(g => `<li class="warn"><b>${esc(g.title)}.</b> ${esc(g.why)}</li>`).join('')
+    + whyNow(ctx, b.normals, s).slice(0, signs.length ? 2 : 3).map(t => `<li>${esc(t)}</li>`).join('')
+    + extra.map(t => `<li class="src">${esc(t)}</li>`).join('');
+  stormAlert(signs, ctx);
   // Day slider
   const today = todayDate(ctx); const dates = ctx.D.time;
   const ti = dates.indexOf(today);
@@ -108,7 +85,7 @@ function render(b) {
   // Alerts: warning events in the next 3 hours
   const evNow = timeline(ctx, today, s).filter(e => (new Date(e.time + 'Z') - new Date(H.time[i] + 'Z')) <= 3 * 3600e3);
   alertFromTimeline(evNow, today);
-  if (!built) { built = true; requestAnimationFrame(() => setPanel(false)); } else setPanel(expanded);
+  if (!built) { built = true; requestAnimationFrame(() => slider.set(false)); } else slider.refresh();
 }
 
 function renderDay(b) {
@@ -128,4 +105,23 @@ function renderDay(b) {
     const nextDay = e.time.slice(0, 10) !== d ? (hourOf(e.time) < 6 ? 'Tonight, ' : 'Tomorrow, ') : '';
     return `<li class="${e.warn ? 'warn' : ''}"><div class="t">${nextDay}${span}: ${esc(e.title)}</div><div class="w">${esc(e.why)}</div></li>`;
   }).join('');
+}
+
+// Lines from your own data sources (Meteomatics street-level weather, WAQI monitor), when set up.
+function streetLines(b, s) {
+  const out = [];
+  const m = b.mm;
+  if (m && m.T?.[0] != null) {
+    const bits = [`${fmtTemp(m.T[0], s)}°`];
+    if (m.RH?.[0] != null) bits.push(`humidity ${Math.round(m.RH[0])}%`);
+    if (m.WS?.[0] != null) bits.push(`wind ${fmtWind(m.WS[0], s)} ${windUnit(s)}`);
+    const d = m.T[0] - b.fc.current.temperature_2m;
+    out.push(`At street level (90 m detail): ${bits.join(', ')}${Math.abs(d) >= 1 ? `, ${Math.abs(Math.round(d * 10) / 10)}° ${d > 0 ? 'warmer' : 'cooler'} than the area forecast` : ''}.`);
+  }
+  const w = b.waqi;
+  if (w && !isNaN(w.aqi)) {
+    const cat = w.aqi <= 50 ? 'good' : w.aqi <= 100 ? 'moderate' : w.aqi <= 150 ? 'unhealthy for sensitive people' : w.aqi <= 200 ? 'unhealthy' : 'very unhealthy';
+    out.push(`Air monitor ${w.name.split(',')[0]}${w.km != null ? ` (${w.km} km away)` : ''}: AQI ${w.aqi}, ${cat}${w.pm25 != null ? `, PM2.5 index ${w.pm25}` : ''}.`);
+  }
+  return out;
 }

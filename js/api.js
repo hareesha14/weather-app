@@ -16,17 +16,17 @@ const CURRENT = ['temperature_2m', 'relative_humidity_2m', 'apparent_temperature
 const DAILY = ['weather_code', 'temperature_2m_max', 'temperature_2m_min', 'sunrise', 'sunset', 'uv_index_max', 'precipitation_sum',
   'precipitation_probability_max', 'wind_speed_10m_max', 'wind_direction_10m_dominant', 'et0_fao_evapotranspiration'];
 
-export async function getJSON(url, timeoutMs = 20000) {
+export async function getJSON(url, timeoutMs = 20000, headers = null) {
   // In the Android app, requests go through the phone's own network stack, which keeps working
   // while the app is in the background (the WebView slows its own requests down there).
   if (NATIVE && Plugins.CapacitorHttp) {
-    const r = await Plugins.CapacitorHttp.get({ url, headers: { 'User-Agent': APP_UA, Accept: 'application/json' }, connectTimeout: timeoutMs, readTimeout: timeoutMs, responseType: 'json' });
-    if (r.status < 200 || r.status >= 300) { const e = new Error('HTTP ' + r.status); e.status = r.status; throw e; }
+    const r = await Plugins.CapacitorHttp.get({ url, headers: { 'User-Agent': APP_UA, Accept: 'application/json', ...(headers || {}) }, connectTimeout: timeoutMs, readTimeout: timeoutMs, responseType: 'json' });
+    if (r.status < 200 || r.status >= 300) { const e = new Error('HTTP ' + r.status); e.status = r.status; e.body = r.data; throw e; }
     return typeof r.data === 'string' ? JSON.parse(r.data) : r.data;
   }
   const ctl = new AbortController(); const t = setTimeout(() => ctl.abort(), timeoutMs);
   try {
-    const r = await fetch(url, { signal: ctl.signal });
+    const r = await fetch(url, { signal: ctl.signal, ...(headers ? { headers } : {}) });
     if (!r.ok) { const e = new Error('HTTP ' + r.status); e.status = r.status; throw e; }
     return await r.json();
   } finally { clearTimeout(t); }
@@ -141,6 +141,183 @@ export async function searchPlaces(q) {
   if (DEMO) return [{ name: 'Munnar', admin1: 'Kerala', country: 'India', latitude: 10.0889, longitude: 77.0595, elevation: 1532 }, { name: 'Mysuru', admin1: 'Karnataka', country: 'India', latitude: 12.2958, longitude: 76.6394, elevation: 763 }];
   const d = await getJSON(`https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(q)}&count=8&language=en&format=json`);
   return d.results || [];
+}
+
+// ---------- Streets, areas and landmarks (OpenStreetMap) ----------
+const placeSub = (...parts) => [...new Set(parts.filter(Boolean))].slice(0, 3).join(', ');
+
+// Photon (komoot): OpenStreetMap search made for search-as-you-type. Biased toward where you are.
+export async function searchPhoton(q, near) {
+  if (DEMO) return [{ name: 'Mahatma Gandhi Road', sub: 'Ashok Nagar, Bengaluru', lat: 12.9749, lon: 77.6088, label: 'MG Road, Bengaluru' }];
+  const bias = near ? `&lat=${near.lat.toFixed(2)}&lon=${near.lon.toFixed(2)}` : '';
+  const d = await getJSON(`https://photon.komoot.io/api/?q=${encodeURIComponent(q)}&limit=8&lang=en${bias}`, 12000);
+  return (d.features || []).map(f => {
+    const p = f.properties || {}; const [lon, lat] = f.geometry?.coordinates || [];
+    const name = p.name || [p.housenumber, p.street].filter(Boolean).join(' ') || p.city;
+    const area = p.district || p.locality || (p.street && p.street !== name ? p.street : '');
+    const city = p.city || p.county || '';
+    return { name, sub: placeSub(area, city, p.state), lat, lon, label: placeSub(name, area || city) };
+  }).filter(p => p.name && p.lat != null);
+}
+
+// Nominatim: only for searches you start (Search key), at most one request a second, as its rules ask.
+let nomLast = 0;
+async function nomWait() { const w = nomLast + 1100 - Date.now(); if (w > 0) await new Promise(r => setTimeout(r, w)); nomLast = Date.now(); }
+export async function searchNominatim(q, near) {
+  if (DEMO) return [{ name: 'Indiranagar', sub: 'Bengaluru, Karnataka', lat: 12.9784, lon: 77.6408, label: 'Indiranagar, Bengaluru' }];
+  await nomWait();
+  const vb = near ? `&viewbox=${(near.lon - 0.6).toFixed(2)},${(near.lat + 0.6).toFixed(2)},${(near.lon + 0.6).toFixed(2)},${(near.lat - 0.6).toFixed(2)}&bounded=0` : '';
+  const d = await getJSON(`https://nominatim.openstreetmap.org/search?q=${encodeURIComponent(q)}&format=jsonv2&addressdetails=1&limit=8&accept-language=en${vb}`, 15000);
+  return (d || []).map(r => {
+    const a = r.address || {};
+    const name = r.name || String(r.display_name || '').split(',')[0];
+    const area = a.suburb || a.neighbourhood || a.quarter || a.city_district || a.village || '';
+    const city = a.city || a.town || a.county || a.state_district || '';
+    return { name, sub: placeSub(area !== name ? area : '', city, a.state), lat: +r.lat, lon: +r.lon, label: placeSub(name, area && area !== name ? area : city) };
+  });
+}
+
+// Locality name for a point on a route ("Indiranagar", "Halasuru"), cached for a month.
+export async function localityName(lat, lon) {
+  const key = 'loc.' + k(lat, lon, 3);
+  const c = cacheGet(key, 30 * 86400e3); if (c !== null && c !== undefined) return c;
+  if (DEMO) return ['Indiranagar', 'Halasuru', 'Domlur', 'Ulsoor'][Math.abs(Math.round(lat * 1000 + lon * 1000)) % 4];
+  let out = '';
+  try {
+    await nomWait();
+    const d = await getJSON(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&zoom=15&accept-language=en&lat=${lat.toFixed(5)}&lon=${lon.toFixed(5)}`, 12000);
+    const a = d.address || {};
+    out = a.suburb || a.neighbourhood || a.quarter || a.village || a.hamlet || a.town || a.city_district || a.city || a.county || '';
+    const city = a.city || a.town || a.state_district || '';
+    if (out && city && city !== out && !/bengaluru|bangalore/i.test(out)) out = `${out}, ${city}`;
+  } catch { return ''; }
+  cacheSet(key, out);
+  return out;
+}
+
+// ---------- Driving route (OSRM, OpenStreetMap data) ----------
+export async function drivingRoute(from, to) {
+  if (DEMO) {
+    const pts = []; for (let i = 0; i <= 40; i++) { const f = i / 40; pts.push([from.lon + (to.lon - from.lon) * f + Math.sin(f * 6) * 0.004, from.lat + (to.lat - from.lat) * f]); }
+    return { distance: distKmPts(pts) * 1000, duration: distKmPts(pts) * 150, coords: pts, roads: ['Old Airport Road', 'Mahatma Gandhi Road'] };
+  }
+  const d = await getJSON(`https://router.project-osrm.org/route/v1/driving/${from.lon.toFixed(5)},${from.lat.toFixed(5)};${to.lon.toFixed(5)},${to.lat.toFixed(5)}?overview=full&geometries=geojson&steps=true`, 20000);
+  const r = d.routes?.[0]; if (!r) throw new Error('No route');
+  const roads = []; for (const st of r.legs?.[0]?.steps || []) if (st.name && st.distance > 800 && !roads.includes(st.name)) roads.push(st.name);
+  return { distance: r.distance, duration: r.duration, coords: r.geometry.coordinates, roads };
+}
+function distKmPts(pts) { let d = 0; for (let i = 1; i < pts.length; i++) { const [a, b] = pts[i - 1], [c, e] = pts[i]; d += Math.hypot((c - a) * 111 * Math.cos(b * Math.PI / 180), (e - b) * 111); } return d; }
+
+// ---------- Weather and air for several points in one request ----------
+const PT_HOURLY = ['temperature_2m', 'relative_humidity_2m', 'dew_point_2m', 'apparent_temperature', 'precipitation_probability', 'precipitation',
+  'weather_code', 'pressure_msl', 'cloud_cover', 'cloud_cover_low', 'visibility', 'wind_speed_10m', 'wind_direction_10m', 'wind_gusts_10m', 'uv_index', 'is_day', 'cape'];
+export async function pointsForecast(points) {
+  if (DEMO) return points.map(([la, lo]) => demoForecast(la, lo));
+  const d = await getJSON(`https://api.open-meteo.com/v1/forecast?latitude=${points.map(p => p[0].toFixed(3))}&longitude=${points.map(p => p[1].toFixed(3))}`
+    + `&hourly=${PT_HOURLY}&past_days=1&forecast_days=2&timezone=auto`, 30000);
+  return Array.isArray(d) ? d : [d];
+}
+export async function pointsAir(points) {
+  if (DEMO) return points.map(() => ({ ...demoAQ(), current: { ...demoAQ().current, carbon_dioxide: 428, nitrogen_dioxide: 38 } }));
+  try {
+    const d = await getJSON(`https://air-quality-api.open-meteo.com/v1/air-quality?latitude=${points.map(p => p[0].toFixed(3))}&longitude=${points.map(p => p[1].toFixed(3))}`
+      + `&current=us_aqi,pm2_5,pm10,nitrogen_dioxide,carbon_dioxide&hourly=us_aqi,pm2_5&forecast_days=2&timezone=auto`, 25000);
+    return Array.isArray(d) ? d : [d];
+  } catch { return points.map(() => null); }
+}
+
+// How built-up each place is, from OpenStreetMap: buildings and green spaces within 400 m.
+export async function builtUp(points) {
+  if (DEMO) return points.map(([a, b], i) => ({ buildings: [2600, 1400, 900, 3100, 500, 2000][i % 6], green: [3, 9, 5, 2, 14, 6][i % 6] }));
+  const key = 'bu.' + points.map(p => k(p[0], p[1], 3)).join('|');
+  const c = cacheGet(key, 60 * 86400e3); if (c) return c;
+  const q = '[out:json][timeout:40];' + points.map(([la, lo]) => {
+    const a = `(around:400,${la.toFixed(5)},${lo.toFixed(5)})`;
+    return `way["building"]${a};out count;(way["leisure"~"^(park|garden|nature_reserve)$"]${a};way["landuse"~"^(grass|forest|meadow|recreation_ground|village_green|orchard|farmland)$"]${a};way["natural"~"^(wood|scrub|water|wetland|grassland)$"]${a};);out count;`;
+  }).join('');
+  try {
+    const d = await getJSON('https://overpass-api.de/api/interpreter?data=' + encodeURIComponent(q), 45000);
+    const counts = (d.elements || []).filter(e => e.type === 'count').map(e => +(e.tags?.total ?? e.tags?.ways ?? 0));
+    const out = points.map((_, i) => ({ buildings: counts[i * 2] ?? null, green: counts[i * 2 + 1] ?? null }));
+    if (out.every(o => o.buildings != null)) cacheSet(key, out);
+    return out;
+  } catch { return points.map(() => null); }
+}
+
+// ---------- Your own data keys (stored only on this phone, entered in Settings) ----------
+// WAQI: live readings from air quality monitoring stations (aqicn.org). Free token.
+export async function waqiStations(token, bbox) { // bbox [south, west, north, east]
+  if (!token) return null;
+  const key = 'wqb.' + bbox.map(v => v.toFixed(2)).join(',');
+  const c = cacheGet(key, 30 * 60e3); if (c) return c;
+  const d = await getJSON(`https://api.waqi.info/map/bounds/?latlng=${bbox.map(v => v.toFixed(3)).join(',')}&token=${encodeURIComponent(token)}`, 15000);
+  if (d.status !== 'ok') { const e = new Error(String(d.data || 'WAQI error')); e.waqi = true; throw e; }
+  const out = (d.data || []).filter(s => s.aqi !== '-' && !isNaN(+s.aqi)).map(s => ({ uid: s.uid, lat: s.lat, lon: s.lon, aqi: +s.aqi, name: s.station?.name || 'Monitor', time: s.station?.time || '' }));
+  cacheSet(key, out);
+  return out;
+}
+export async function waqiNearest(token, lat, lon) {
+  if (!token) return null;
+  const key = 'wqn.' + k(lat, lon, 2);
+  const c = cacheGet(key, 30 * 60e3); if (c) return c;
+  const d = await getJSON(`https://api.waqi.info/feed/geo:${lat.toFixed(4)};${lon.toFixed(4)}/?token=${encodeURIComponent(token)}`, 15000);
+  if (d.status !== 'ok') { const e = new Error(String(d.data || 'WAQI error')); e.waqi = true; throw e; }
+  const x = d.data || {}; const g = x.city?.geo || [];
+  const iv = n => x.iaqi?.[n]?.v ?? null;
+  const out = { aqi: +x.aqi, name: x.city?.name || 'Monitor', lat: g[0], lon: g[1], km: g.length ? Math.round(distKmPts([[lon, lat], [g[1], g[0]]]) * 10) / 10 : null,
+    pm25: iv('pm25'), pm10: iv('pm10'), no2: iv('no2'), o3: iv('o3'), dominant: x.dominentpol || '', time: x.time?.s || '', attributions: (x.attributions || []).map(a => a.name).slice(0, 2) };
+  cacheSet(key, out);
+  return out;
+}
+
+// Meteomatics: weather worked out at about 90 m detail. Free basic account: 500 requests a day.
+// We keep our own count and stop at 400 a day, and cache answers for 30 minutes.
+const MM_DAY = 'wx.mm.count';
+export function mmUsedToday() { try { const c = JSON.parse(localStorage.getItem(MM_DAY)); return c && c.day === new Date().toISOString().slice(0, 10) ? c.n : 0; } catch { return 0; } }
+function mmCount() { const day = new Date().toISOString().slice(0, 10); localStorage.setItem(MM_DAY, JSON.stringify({ day, n: mmUsedToday() + 1 })); }
+const MM_SETS = [
+  ['t_2m:C', 'relative_humidity_2m:p', 'wind_speed_10m:kmh', 'wind_dir_10m:d', 'wind_gusts_10m_1h:kmh', 'precip_1h:mm', 'msl_pressure:hPa', 'uv:idx'],
+  ['t_2m:C', 'wind_speed_10m:kmh', 'wind_dir_10m:d', 'wind_gusts_10m_1h:kmh', 'precip_1h:mm', 'msl_pressure:hPa'],
+  ['t_2m:C', 'wind_speed_10m:kmh', 'precip_1h:mm']
+];
+const MM_NAMES = { 't_2m:C': 'T', 'relative_humidity_2m:p': 'RH', 'wind_speed_10m:kmh': 'WS', 'wind_dir_10m:d': 'WD', 'wind_gusts_10m_1h:kmh': 'G', 'precip_1h:mm': 'R', 'msl_pressure:hPa': 'P', 'uv:idx': 'UV' };
+// points: [[lat, lon], ...]; returns per point { times: [...ISO], T: [...], ... } for now .. now+hours
+export async function meteomatics(user, pass, points, hours = 6) {
+  if (!user || !pass) return null;
+  const key = 'mm.' + points.map(p => k(p[0], p[1], 3)).join('|') + '.' + hours;
+  const c = cacheGet(key, 30 * 60e3); if (c) return c;
+  if (mmUsedToday() >= 400) { const e = new Error('Daily Meteomatics allowance used'); e.limit = true; throw e; }
+  const t0 = new Date(); t0.setUTCMinutes(0, 0, 0);
+  const t1 = new Date(t0.getTime() + hours * 3600e3);
+  const when = `${t0.toISOString().slice(0, 19)}Z--${t1.toISOString().slice(0, 19)}Z:PT1H`;
+  const where = points.map(p => `${p[0].toFixed(5)},${p[1].toFixed(5)}`).join('+');
+  const auth = { Authorization: 'Basic ' + btoa(unescape(encodeURIComponent(`${user}:${pass}`))) };
+  let start = Math.max(0, Math.min(MM_SETS.length - 1, +(localStorage.getItem('wx.mm.set') || 0)));
+  let d = null, lastErr = null;
+  for (let si = start; si < MM_SETS.length; si++) {
+    try {
+      mmCount();
+      d = await getJSON(`https://api.meteomatics.com/${when}/${MM_SETS[si].join(',')}/${where}/json?model=mix`, 25000, auth);
+      localStorage.setItem('wx.mm.set', String(si));
+      break;
+    } catch (e) {
+      lastErr = e;
+      if (e.status === 401) { const er = new Error('Meteomatics did not accept the username or password'); er.auth = true; throw er; }
+      if (e.status !== 400 && e.status !== 403 && e.status !== 404) throw e; // not a parameter problem
+    }
+  }
+  if (!d) throw lastErr || new Error('Meteomatics error');
+  const out = points.map(() => ({ times: [] }));
+  for (const par of d.data || []) {
+    const nm = MM_NAMES[par.parameter] || par.parameter;
+    (par.coordinates || []).forEach((co, i) => {
+      if (!out[i]) return;
+      out[i][nm] = co.dates.map(x => x.value);
+      if (!out[i].times.length) out[i].times = co.dates.map(x => x.date);
+    });
+  }
+  cacheSet(key, out);
+  return out;
 }
 
 // Reverse geocoding by OpenStreetMap Nominatim, used rarely (home set, moving > 2 km).

@@ -1,5 +1,8 @@
-// Analyse: Start/Stop sessions that take a reading every 30 seconds (position, height, the phone's
-// barometer if it has one) and note meaningful changes, also when you stay in one place.
+// Analyse has two parts:
+// 1. Track as you move: Start/Stop sessions that take a reading every 2 minutes while you move and every
+//    10 minutes while you stay put (position, height, the phone's barometer if it has one) and note
+//    meaningful changes. Weather data changes every 15 to 60 minutes, so more often only uses battery.
+// 2. Trip check (trip.js): pick a destination and see what to expect along the route.
 // - Android app: the phone's own recorder service takes the readings and writes them to a file, so the
 //   session keeps going with the screen off and survives the app view being closed. The app reads the file.
 // - Browser: readings are taken while the page is open (we hold a screen wake lock).
@@ -13,13 +16,17 @@ import { ring } from './ring.js';
 import { esc, fmtTemp, fmtWind, windUnit, distKm, minOf, maxOf, round, compass8, angDiff, h } from './util.js';
 import { notify } from './notify.js';
 import { NATIVE, Plugins } from './native.js';
+import { makeSlider } from './slide.js';
+import { attachSearch } from './search.js';
+import { runTrip, tripHead, tripSheet } from './trip.js';
 
 const KEY = 'wx.sessions.v1';
 const ACTIVE = 'wx.active.v1';
-const INTERVAL = 30; // seconds between readings
+const INTERVAL = 120; // seconds between readings while moving
+const STILL = 600;    // seconds between readings while staying put
 const LAPSE = 6.5;
 const REC = () => NATIVE && Plugins.Recorder;
-let root, mapCtl, route, sess = null, watchId = null, wake = null, tick = null, pullTimer = null, sampler = null;
+let root, mapCtl, route, slider, mode = 'track', tripLayer = null, tripRes = null, tripBusy = false, sess = null, watchId = null, wake = null, tick = null, pullTimer = null, sampler = null;
 let lastFix = null, pulling = false, pullAgain = false, processing = false, processAgain = false, saveT = null, recStatus = null, listening = false, sheetSig = '', blueSig = '';
 
 const loadSessions = () => { try { return JSON.parse(localStorage.getItem(KEY)) || []; } catch { return []; } };
@@ -39,7 +46,8 @@ const newSession = t => ({ start: t, points: [], route: [], notes: [], flags: {}
 export function initAnalyse(el) {
   root = el;
   root.innerHTML = `<div class="amap"><div class="map" id="a-map"></div><div class="layers" id="a-layers"></div></div>
-    <div class="abot"><div class="blue" id="a-blue"></div><div class="sheet" id="a-sheet"></div></div>`;
+    <div class="panel" id="a-panel"><div class="blue" id="a-blue"><div class="handle"></div><div id="a-head"></div></div><div class="sheet" id="a-sheet"></div></div>`;
+  slider = makeSlider(root.querySelector('#a-panel'), root.querySelector('#a-blue'), root.querySelector('#a-sheet'));
   renderIdle();
   restore();
 }
@@ -49,24 +57,74 @@ export function showAnalyse() {
   if (!mapCtl) {
     mapCtl = makeMap(root.querySelector('#a-map'), { lat: h0?.lat ?? 20, lon: h0?.lon ?? 78, zoom: 14, overlay: null, maxZoom: 17 });
     layerButtons(mapCtl, root.querySelector('#a-layers'));
+    mapCtl.setOffset(Math.round(root.querySelector('#a-blue').offsetHeight / 2));
     route = L.polyline(sess ? sess.route : [], { color: '#1f9ea3', weight: 5, opacity: .9 }).addTo(mapCtl.map);
     const lastPt = sess?.route?.[sess.route.length - 1];
     if (lastPt) mapCtl.setView(lastPt[0], lastPt[1], 15);
     else if (navigator.geolocation) navigator.geolocation.getCurrentPosition(p => mapCtl.setView(p.coords.latitude, p.coords.longitude, 14), () => {}, { enableHighAccuracy: true, timeout: 15000 });
   }
-  setTimeout(() => mapCtl.map.invalidateSize(), 60);
+  setTimeout(() => { mapCtl.map.invalidateSize(); slider.refresh(); }, 60);
   if (sess) { pull(); renderRunning(true); }
 }
 
 function renderIdle() {
-  root.querySelector('#a-blue').innerHTML = `<div class="ready"><div><div class="lbl">Ready</div><div class="sub">Reads the weather around you every ${INTERVAL} seconds, also when you stay in one place, and notes what changes. ${REC() ? 'Keeps going with the screen off.' : 'Keep the app open while tracking.'}</div></div><button class="startbtn" id="a-start">Start</button></div>`;
-  root.querySelector('#a-start').onclick = start;
-  const list = loadSessions();
-  root.querySelector('#a-sheet').innerHTML = `<h3>Past sessions</h3>` + (list.length ? `<div class="card">${list.map((s, k) => `
-    <div class="sess" data-k="${k}"><div><b>${new Date(s.start).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })}, ${time(s.start)}</b><div class="small muted">${esc(s.summary?.line || '')}</div></div><div class="small muted">${esc(s.summary?.dur || '')}</div></div>`).join('')}</div>`
-    : `<div class="empty">No sessions yet. Tap Start before a walk, a drive up a hill, a trip to the coast, or just to watch the weather from home.</div>`);
-  root.querySelectorAll('.sess').forEach(e => e.onclick = () => showSummary(loadSessions()[+e.dataset.k]));
+  const tabs = `<div class="seg modes nodrag"><button data-m="track" class="${mode === 'track' ? 'on' : ''}">Track as I move</button><button data-m="trip" class="${mode === 'trip' ? 'on' : ''}">Check a trip</button></div>`;
+  const head = root.querySelector('#a-head');
+  if (mode === 'trip') {
+    head.innerHTML = tabs + (tripRes ? `<div style="margin-top:12px">${tripHead(tripRes, state.settings)}</div>` : `<div class="lbl" style="margin-top:12px">Where are you going?</div>`)
+      + `<div class="tripq"><input type="search" id="a-dest" placeholder="${tripRes ? 'Check another place' : 'Destination, e.g. MG Road, Bengaluru'}" autocomplete="off"><ul class="results hidden" id="a-res"></ul></div>`;
+    attachSearch(head.querySelector('#a-dest'), head.querySelector('#a-res'), p => checkTrip(p));
+    head.querySelector('#a-dest').addEventListener('focus', () => slider.set(true));
+  } else {
+    head.innerHTML = tabs + `<div class="ready" style="margin-top:12px"><div><div class="lbl">Ready</div><div class="sub">Reads the weather every 2 minutes while you move and every 10 minutes when you stay put, and notes what changes. ${REC() ? 'Keeps going with the screen off.' : 'Keep the app open while tracking.'}</div></div><button class="startbtn" id="a-start">Start</button></div>`;
+    head.querySelector('#a-start').onclick = start;
+  }
+  head.querySelectorAll('.modes button').forEach(b => b.onclick = () => { mode = b.dataset.m; renderIdle(); if (mode === 'track' && tripLayer) { tripLayer.remove(); tripLayer = null; } if (mode === 'trip' && tripRes) drawTrip(tripRes); });
+  if (mode === 'trip') {
+    root.querySelector('#a-sheet').innerHTML = tripRes ? tripSheet(tripRes, state.settings)
+      : `<h3>Trip check</h3><div class="card small">Type a destination and pick it. I'll take the usual driving route from where you are, check the weather at the destination and at the main places on the way, at the time you'd pass each one, and list anything to watch for: rain, storms, gusts, fog, heat, poor air and heat islands.</div>`;
+  } else {
+    const list = loadSessions();
+    root.querySelector('#a-sheet').innerHTML = `<h3>Past sessions</h3>` + (list.length ? `<div class="card">${list.map((s, k) => `
+      <div class="sess" data-k="${k}"><div><b>${new Date(s.start).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })}, ${time(s.start)}</b><div class="small muted">${esc(s.summary?.line || '')}</div></div><div class="small muted">${esc(s.summary?.dur || '')}</div></div>`).join('')}</div>`
+      : `<div class="empty">No sessions yet. Tap Start before a walk, a drive up a hill or a trip to the coast. For the weather at home, Today keeps watch and warns you.</div>`);
+    root.querySelectorAll('.sess').forEach(e => e.onclick = () => showSummary(loadSessions()[+e.dataset.k]));
+  }
   sheetSig = '';
+  requestAnimationFrame(() => slider?.refresh());
+}
+
+// ---------- trip check ----------
+async function checkTrip(dest) {
+  if (tripBusy) return; tripBusy = true;
+  const head = root.querySelector('#a-head'), sheet = root.querySelector('#a-sheet');
+  const tabs = head.querySelector('.modes')?.outerHTML || '';
+  head.innerHTML = tabs + `<div class="lbl" style="margin-top:12px">${esc(dest.name)}</div><div class="small" id="a-prog" style="opacity:.85;margin-top:4px">Starting…</div>`;
+  sheet.innerHTML = '<div class="loading" style="position:relative;padding:30px"><div><div class="spin"></div>Checking the route…</div></div>';
+  slider.set(false);
+  try {
+    tripRes = await runTrip(dest, msg => { const el = root.querySelector('#a-prog'); if (el) el.textContent = msg; });
+    if (!sess) { renderIdle(); drawTrip(tripRes); }
+  } catch (e) {
+    console.error(e);
+    head.innerHTML = tabs + `<div class="lbl" style="margin-top:12px">${esc(dest.name)}</div><div class="small" style="opacity:.9;margin-top:4px">${esc(e.here ? 'You are already there.' : e.status === 429 ? 'A free service is busy right now. Try again in a minute.' : e.message === 'No route' ? 'No driving route found to this place.' : 'Could not check this trip. Check the connection and try again.')}</div><div class="tripq"><input type="search" id="a-dest" placeholder="Try another place" autocomplete="off"><ul class="results hidden" id="a-res"></ul></div>`;
+    attachSearch(head.querySelector('#a-dest'), head.querySelector('#a-res'), p => checkTrip(p));
+    head.querySelector('#a-dest').addEventListener('focus', () => slider.set(true));
+    head.querySelectorAll('.modes button').forEach(b => b.onclick = () => { mode = b.dataset.m; renderIdle(); });
+    sheet.innerHTML = '';
+  } finally { tripBusy = false; }
+}
+function drawTrip(res) {
+  if (!mapCtl) return;
+  tripLayer?.remove();
+  tripLayer = L.layerGroup().addTo(mapCtl.map);
+  const line = L.polyline(res.route.coords.map(([lo, la]) => [la, lo]), { color: '#0f4f58', weight: 6, opacity: .85 }).addTo(tripLayer);
+  res.pts.forEach(p => {
+    const warn = p.warns.some(w => w.warn);
+    L.circleMarker([p.lat, p.lon], { radius: p.role === 'via' ? 6 : 8, color: '#fff', weight: 2, fillColor: warn ? '#f2b705' : p.role === 'dest' ? '#0f4f58' : '#2f9c9f', fillOpacity: 1 })
+      .bindTooltip(esc(p.short), { permanent: true, direction: 'top', className: 'triptip', offset: [0, -6] }).addTo(tripLayer);
+  });
+  try { mapCtl.map.fitBounds(line.getBounds(), { paddingTopLeft: [30, 70], paddingBottomRight: [30, root.querySelector('#a-blue').offsetHeight + 30], maxZoom: 15 }); } catch {}
 }
 
 // ---------- start, restore, stop ----------
@@ -74,7 +132,7 @@ async function start() {
   if (!REC() && !navigator.geolocation) { alert('This phone browser has no location access.'); return; }
   if (REC()) {
     let r;
-    try { r = await Plugins.Recorder.start({ intervalSec: INTERVAL }); }
+    try { r = await Plugins.Recorder.start({ intervalSec: INTERVAL, stillSec: STILL }); }
     catch (e) {
       if (e?.code === 'NOT_AUTHORIZED') { if (confirm('Weather analysis needs your location to track. Open its settings now?')) Plugins.Recorder.openAppSettings(); }
       else alert(e?.message || 'Tracking could not start.');
@@ -84,7 +142,7 @@ async function start() {
   } else {
     sess = newSession(Date.now());
   }
-  route?.setLatLngs([]);
+  route?.setLatLngs([]); tripLayer?.remove(); tripLayer = null;
   saveActive(true);
   run();
   if (REC()) checkRecorder(true);
@@ -114,10 +172,16 @@ function run() {
     acquireWake();
     watchId = navigator.geolocation.watchPosition(p => {
       lastFix = { lat: p.coords.latitude, lon: p.coords.longitude, acc: p.coords.accuracy, alt: p.coords.altitude, t: p.timestamp };
-      const lp = sess?.points[sess.points.length - 1];
-      if (lp && lp.lat != null && distKm(lp.lat, lp.lon, lastFix.lat, lastFix.lon) * 1000 > 50 && Date.now() - lp.t > 5000) webSample();
+      // light route point every ~500 m while moving, so the route keeps its shape
+      const lr = sess?.route[sess.route.length - 1];
+      if (sess && lr && distKm(lr[0], lr[1], lastFix.lat, lastFix.lon) > 0.5 && Date.now() - (sess.lastRouteT || 0) > 60e3) { sess.lastRouteT = Date.now(); ingest({ t: Date.now(), lat: lastFix.lat, lon: lastFix.lon, acc: lastFix.acc, r: 1 }, true); saveActive(); }
     }, err => sess && addNote(null, 'Location problem', err.message || 'Could not read location.'), { enableHighAccuracy: true, maximumAge: 5000, timeout: 30000 });
-    clearInterval(sampler); sampler = setInterval(webSample, INTERVAL * 1000);
+    // every 30 s: is a reading due? 2 min while moving, 10 min while staying put
+    clearInterval(sampler); sampler = setInterval(() => {
+      const lp = [...(sess?.points || [])].reverse().find(q => q.lat != null) || sess?.points[sess.points.length - 1];
+      const moving = lastFix && lp && lp.lat != null && distKm(lp.lat, lp.lon, lastFix.lat, lastFix.lon) > 0.15;
+      if (!lp || Date.now() - lp.t >= ((moving ? INTERVAL : STILL) * 1000 - 1500)) webSample();
+    }, 30000);
     setTimeout(webSample, 3000);
   }
   document.addEventListener('visibilitychange', onVisible);
@@ -196,9 +260,15 @@ async function stop(silent = false) {
 
 // ---------- readings and analysis ----------
 function ingest(s, live) {
+  if (s.r) { // route point only: draws the route, no weather reading
+    if (s.lat == null) return;
+    const last = sess.route[sess.route.length - 1];
+    if (!last || distKm(last[0], last[1], s.lat, s.lon) * 1000 > 30) { sess.route.push([round(s.lat, 5), round(s.lon, 5)]); route?.addLatLng([s.lat, s.lon]); if (live && mapCtl && document.visibilityState === 'visible') mapCtl.setView(s.lat, s.lon); }
+    return;
+  }
   const pt = { t: s.t, lat: s.lat ?? null, lon: s.lon ?? null, acc: s.acc ?? null, gpsAlt: s.alt ?? null, baro: s.b ?? null, h: null, live };
   const prev = sess.points[sess.points.length - 1];
-  if (prev && pt.t - prev.t > (INTERVAL * 3 + 90) * 1000) {
+  if (prev && pt.t - prev.t > (STILL * 2 + 120) * 1000) {
     addNote(prev.t + 1000, `No readings from ${time(prev.t)} to ${time(pt.t)}`,
       REC() ? 'The phone paused the app in the background. Letting the app run without battery limits helps (see the tip above).' : 'The page was closed or the screen went off.', false, false);
   }
@@ -385,7 +455,7 @@ function renderRunning(force = false) {
   } else {
   blueSig = bsig;
   const B = { fill: 'rgba(255,255,255,.16)', accent: '#a8e3df', track: 'rgba(255,255,255,.22)', halo: 'rgba(255,255,255,.08)', light: true, size: 76 };
-  root.querySelector('#a-blue').innerHTML = `<div class="ready"><div><div class="small" style="opacity:.8">Tracking · ${round(dist(), 1)} km · ${sess.points.length} readings</div><div class="timer" id="a-timer">${timerTxt}</div><div class="small" style="opacity:.75" id="a-ago">${agoTxt}</div></div><button class="stopbtn" id="a-stop">Stop</button></div>
+  root.querySelector('#a-head').innerHTML = `<div class="ready"><div><div class="small" style="opacity:.8">Tracking · ${round(dist(), 1)} km · ${sess.points.length} readings</div><div class="timer" id="a-timer">${timerTxt}</div><div class="small" style="opacity:.75" id="a-ago">${agoTxt}</div></div><button class="stopbtn" id="a-stop">Stop</button></div>
     <div class="rings4">
       <div>${ring({ ...B, value: H.cur ?? '–', unit: 'm', cur: H.cur, min: H.min, max: H.max, minLabel: H.min != null ? Math.round(H.min) : '', maxLabel: H.max != null ? Math.round(H.max) : '' })}<div>Height</div></div>
       <div>${ring({ ...B, value: T.cur != null ? fmtTemp(T.cur, s) : '–', unit: '°', cur: T.cur, min: T.min, max: T.max, minLabel: T.min != null ? fmtTemp(T.min, s) : '', maxLabel: T.max != null ? fmtTemp(T.max, s) : '' })}<div>Temp</div></div>

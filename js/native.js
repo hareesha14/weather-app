@@ -4,7 +4,7 @@ export const Plugins = (NATIVE && window.Capacitor.Plugins) || {};
 
 // Small stable number from a text key (notification ids must be 32-bit ints).
 // Identifies the app to free map and place-name services, as their usage rules ask.
-export const APP_UA = 'WeatherAnalysisApp/1.3 (personal weather app; https://github.com/hareesha14/weather-app)';
+export const APP_UA = 'WeatherAnalysisApp/2.0 (personal weather app; https://github.com/hareesha14/weather-app)';
 
 export function idFor(key) { let h = 0; for (const c of String(key)) h = (h * 31 + c.charCodeAt(0)) | 0; return Math.abs(h) % 2000000000 + 1; }
 

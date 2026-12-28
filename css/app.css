@@ -116,9 +116,26 @@ h3 { font-size: 13px; text-transform: uppercase; letter-spacing: .08em; color: v
 .results li:last-child { border-bottom: 0; }
 
 /* Analyse */
-.amap { position: absolute; left: 0; right: 0; top: 0; height: 46%; }
-.abot { position: absolute; left: 0; right: 0; bottom: 0; top: calc(46% - 24px); display: flex; flex-direction: column; z-index: 600; }
-.abot .blue { padding-top: 16px; }
+.amap { position: absolute; inset: 0; }
+.modes { background: rgba(255,255,255,.14); }
+.modes button { color: rgba(255,255,255,.85); }
+.modes button.on { background: #fff; color: var(--cobalt); }
+.lbl { font-size: 26px; font-weight: 500; }
+.tripq { position: relative; margin-top: 10px; }
+.tripq input { width: 100%; padding: 12px 14px; border-radius: 14px; border: 0; font-size: 16px; color: var(--ink); }
+.tripq .results { position: absolute; left: 0; right: 0; top: 100%; z-index: 20; box-shadow: 0 6px 18px rgba(0,0,0,.2); color: var(--ink); max-height: 46vh; overflow-y: auto; }
+.verdict { margin-top: 10px; display: inline-block; background: rgba(255,255,255,.18); border-radius: 12px; padding: 6px 12px; font-weight: 500; }
+.verdict.warn { background: var(--sun2); color: #3a2d00; }
+.tl.trip .tw { font-size: 13px; color: var(--ink2); margin-top: 4px; }
+.tl.trip .tw.warn b { color: #7a5c00; }
+.srcchip { font-size: 11px; background: var(--tint); color: var(--cobalt); border-radius: 99px; padding: 1px 6px; margin-left: 4px; }
+.leaflet-tooltip.triptip { background: rgba(255,255,255,.92); border: 0; border-radius: 8px; padding: 2px 6px; font-size: 12px; color: var(--ink); box-shadow: 0 1px 4px rgba(0,0,0,.2); }
+.leaflet-tooltip.triptip::before { display: none; }
+.why li.warn { color: #fff; }
+.why li.warn::before { background: var(--sun); width: 8px; height: 8px; left: 1px; top: 9px; box-shadow: 0 0 0 3px rgba(242,183,5,.3); }
+.why li.src { opacity: .85; font-size: 13px; }
+.why li.src::before { background: rgba(255,255,255,.6); }
+.results li.deep { color: var(--cobalt); font-weight: 500; }
 .ready { display: flex; align-items: center; justify-content: space-between; }
 .ready .lbl { font-size: 30px; font-weight: 500; }
 .ready .sub { font-size: 13px; opacity: .8; max-width: 210px; }
@@ -147,10 +164,9 @@ h3 { font-size: 13px; text-transform: uppercase; letter-spacing: .08em; color: v
 .eTop input { flex: 1; min-width: 0; padding: 11px 14px; border-radius: 14px; border: 0; font-size: 16px; box-shadow: 0 2px 10px rgba(0,0,0,.15); }
 .eTop input[type=date] { flex: 0 0 140px; }
 .eRes { position: absolute; top: calc(62px + env(safe-area-inset-top)); left: 12px; right: 12px; z-index: 800; box-shadow: 0 4px 16px rgba(0,0,0,.15); }
-.emap { position: absolute; left: 0; right: 0; top: 0; height: 40%; }
-.emap .layers { top: auto; bottom: 34px; }
-.ebot { position: absolute; left: 0; right: 0; bottom: 0; top: calc(40% - 22px); z-index: 600; display: flex; flex-direction: column; }
-.ebot .blue { padding-top: 14px; }
+.emap { position: absolute; inset: 0; }
+.emap .layers { top: calc(66px + env(safe-area-inset-top)); }
+.panel.below-search { height: calc(100% - 74px - env(safe-area-inset-top)); }
 .label { display: inline-block; font-size: 12px; background: rgba(255,255,255,.18); padding: 3px 10px; border-radius: 99px; margin-top: 6px; }
 table.cmp { width: 100%; border-collapse: collapse; font-size: 14px; }
 table.cmp td, table.cmp th { padding: 8px 4px; border-bottom: 1px solid var(--line); text-align: right; }
@@ -168,7 +184,7 @@ table.cmp td:first-child, table.cmp th:first-child { text-align: left; color: va
 
 .recentre { position: absolute; right: 12px; top: calc(96px + env(safe-area-inset-top)); z-index: 500; width: 40px; height: 40px; border-radius: 50%; background: #fff; color: var(--cobalt); display: grid; place-items: center; box-shadow: 0 2px 10px rgba(0,0,0,.2); }
 .recentre svg { width: 22px; height: 22px; stroke: currentColor; fill: none; stroke-width: 2; }
-.emap .recentre { top: auto; bottom: 34px; }
+.emap .recentre { top: calc(110px + env(safe-area-inset-top)); }
 .amap .recentre { top: calc(100px + env(safe-area-inset-top)); }
 /* Street map dimmed under weather overlays so white cloud stands out */
 .map.dim .osm { filter: saturate(.45) brightness(.62) contrast(1.12); }
@@ -181,5 +197,5 @@ table.cmp td:first-child, table.cmp th:first-child { text-align: left; color: va
 .modelbar button i { width: 10px; height: 10px; border-radius: 50%; display: inline-block; }
 .modelbar input[type=range] { flex: 1; accent-color: #9fe0dc; }
 .modelbar .mt { min-width: 92px; text-align: right; }
-.emap .modelbar { top: auto; bottom: 74px; }
+.emap .modelbar { top: calc(106px + env(safe-area-inset-top)); }
 .amap .modelbar { top: calc(56px + env(safe-area-inset-top)); }

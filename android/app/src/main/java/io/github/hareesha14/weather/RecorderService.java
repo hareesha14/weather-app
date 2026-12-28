@@ -29,9 +29,11 @@ import java.io.FileWriter;
 import org.json.JSONObject;
 
 /**
- * Records an Analyse session on the phone itself, independent of the app screen:
- * every few seconds it keeps the newest location and barometer reading, and every
- * {interval} seconds (or after moving 50 m) it appends one line to session.jsonl.
+ * Records an Analyse session on the phone itself, independent of the app screen.
+ * It keeps the newest location and barometer reading and appends one reading to session.jsonl
+ * every 2 minutes while you move, or every 10 minutes while you stay put (weather data itself only
+ * changes every 15 to 60 minutes, so more often would only use battery). While moving it also adds
+ * light route points (no weather reading) about every 500 m, so the route keeps its shape.
  * The app reads that file and does the weather analysis, so nothing is lost if the
  * screen is off, the app is in the background or the app view is restarted.
  */
@@ -51,17 +53,32 @@ public class RecorderService extends Service implements LocationListener, Sensor
     private long lastSampleAt = 0;
     private float baro = Float.NaN;
     private long baroAt = 0;
-    private int intervalSec = 30;
+    private int intervalSec = 120;   // while moving
+    private int stillSec = 600;      // while staying put
+    private boolean moving = false;
+    private Location lastRoute;
+    private long lastRouteAt = 0;
 
     static SharedPreferences prefs(Context c) { return c.getSharedPreferences(PREFS, MODE_PRIVATE); }
     static File file(Context c) { return new File(c.getFilesDir(), FILE); }
 
     private final Runnable tick = new Runnable() {
         @Override public void run() {
-            if (System.currentTimeMillis() - lastSampleAt >= intervalSec * 1000L - 1500) sample();
-            handler.postDelayed(this, intervalSec * 1000L);
+            boolean nowMoving = isMoving();
+            if (nowMoving != moving) { moving = nowMoving; requestUpdates(); }
+            long due = (moving ? intervalSec : stillSec) * 1000L - 1500;
+            if (lastSampleAt == 0 || System.currentTimeMillis() - lastSampleAt >= due) sample(false);
+            handler.postDelayed(this, 30_000L);
         }
     };
+
+    /** Moving if the newest fix is more than 150 m from the last reading, or the phone reports speed. */
+    private boolean isMoving() {
+        if (best == null) return false;
+        boolean fresh = System.currentTimeMillis() - best.getTime() < 120_000;
+        if (fresh && best.hasSpeed() && best.getSpeed() > 1.5f) return true;
+        return lastSampled != null && best.distanceTo(lastSampled) > 150;
+    }
 
     @Override public void onCreate() {
         super.onCreate();
@@ -71,7 +88,8 @@ public class RecorderService extends Service implements LocationListener, Sensor
     @Override public int onStartCommand(Intent intent, int flags, int startId) {
         SharedPreferences p = prefs(this);
         if (!p.getBoolean("active", false)) { stopSelf(); return START_NOT_STICKY; }
-        intervalSec = Math.max(10, p.getInt("interval", 30));
+        intervalSec = Math.max(30, p.getInt("interval", 120));
+        stillSec = Math.max(intervalSec, p.getInt("still", 600));
         if (!goForeground()) { stopSelf(); return START_NOT_STICKY; }
         if (!running) {
             running = true;
@@ -122,7 +140,20 @@ public class RecorderService extends Service implements LocationListener, Sensor
                 if (!lm.getAllProviders().contains(prov)) continue;
                 Location last = lm.getLastKnownLocation(prov);
                 if (isBetter(last, best)) best = last;
-                lm.requestLocationUpdates(prov, prov.equals(LocationManager.GPS_PROVIDER) ? 10000 : 20000, 0, this, Looper.getMainLooper());
+            }
+        } catch (SecurityException ignored) { }
+        requestUpdates();
+    }
+
+    /** GPS every 15 s while moving; every 60 s while staying put, to save battery. */
+    private void requestUpdates() {
+        if (lm == null) return;
+        try {
+            lm.removeUpdates(this);
+            for (String prov : new String[] { LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER }) {
+                if (!lm.getAllProviders().contains(prov)) continue;
+                long every = moving ? (prov.equals(LocationManager.GPS_PROVIDER) ? 15000 : 30000) : 60000;
+                lm.requestLocationUpdates(prov, every, 0, this, Looper.getMainLooper());
             }
         } catch (SecurityException ignored) { }
     }
@@ -144,9 +175,10 @@ public class RecorderService extends Service implements LocationListener, Sensor
 
     @Override public void onLocationChanged(Location l) {
         if (isBetter(l, best)) best = l;
-        // Extra reading when moving, so routes on a walk or drive keep their shape.
-        if (lastSampled != null && best != null && best.distanceTo(lastSampled) > 50
-            && System.currentTimeMillis() - lastSampleAt > 5000) sample();
+        // Light route point when moving, so routes on a walk or drive keep their shape.
+        Location ref = lastRoute != null && lastRouteAt > lastSampleAt ? lastRoute : lastSampled;
+        if (ref != null && best != null && best.distanceTo(ref) > 500
+            && System.currentTimeMillis() - Math.max(lastSampleAt, lastRouteAt) > 60_000) sample(true);
     }
     @Override public void onProviderEnabled(String p) { }
     @Override public void onProviderDisabled(String p) { }
@@ -157,11 +189,13 @@ public class RecorderService extends Service implements LocationListener, Sensor
     }
     @Override public void onAccuracyChanged(Sensor s, int a) { }
 
-    private void sample() {
+    private void sample(boolean routeOnly) {
         long now = System.currentTimeMillis();
         try {
             JSONObject o = new JSONObject();
             o.put("t", now);
+            if (routeOnly) o.put("r", 1);
+            else o.put("mv", moving ? 1 : 0);
             if (best != null) {
                 o.put("lat", best.getLatitude());
                 o.put("lon", best.getLongitude());
@@ -171,9 +205,8 @@ public class RecorderService extends Service implements LocationListener, Sensor
             }
             if (!Float.isNaN(baro) && now - baroAt < 60_000) o.put("b", Math.round(baro * 100) / 100.0);
             try (FileWriter w = new FileWriter(file(this), true)) { w.write(o.toString()); w.write('\n'); }
-            prefs(this).edit().putLong("lastSampleAt", now).apply();
-            lastSampleAt = now;
-            lastSampled = best;
+            if (routeOnly) { lastRoute = best; lastRouteAt = now; }
+            else { prefs(this).edit().putLong("lastSampleAt", now).apply(); lastSampleAt = now; lastSampled = best; }
             if (wakeLock != null) wakeLock.acquire(30 * 60 * 1000L);
             RecorderPlugin.emitSample();
         } catch (Exception ignored) { }

@@ -22,10 +22,15 @@ export async function loadBundle(lat, lon, name, { force = false } = {}) {
   lat = Math.round(lat * 1000) / 1000; lon = Math.round(lon * 1000) / 1000;
   const fc = await api.forecast(lat, lon, { maxAge: force ? 0 : 15 * 60e3 });
   const b = { lat: exact[0], lon: exact[1], name, fc, ctx: prep(fc), aq: null, normals: null, coast: null, terrain: null };
-  const [aq, normals, coast, tr] = await Promise.allSettled([
-    api.airQuality(lat, lon), api.climate(lat, lon), api.coastDistance(lat, lon), api.terrain(lat, lon)
+  const keys = state.settings.keys || {};
+  const [aq, normals, coast, tr, mm, wq] = await Promise.allSettled([
+    api.airQuality(lat, lon), api.climate(lat, lon), api.coastDistance(lat, lon), api.terrain(lat, lon),
+    keys.mmUser && keys.mmPass ? api.meteomatics(keys.mmUser, keys.mmPass, [[lat, lon]], 6) : null,
+    keys.waqi ? api.waqiNearest(keys.waqi, lat, lon) : null
   ]);
   b.aq = aq.value || null; b.normals = normals.value || null; b.coast = coast.value || null;
+  b.mm = mm.value?.[0] || null;
+  b.waqi = wq.value && (wq.value.km == null || wq.value.km <= 15) ? wq.value : null; // a monitor far away says little about here
   b.terrain = terrainKind(tr.value || null);
   b.ctx = prep(fc, { coast: b.coast, terrain: b.terrain });
   return b;

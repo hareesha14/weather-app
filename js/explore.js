@@ -4,9 +4,11 @@ import * as api from './api.js';
 import { makeMap, layerButtons } from './map.js';
 import { timeline, typicalFor, placeAbout, todayDate, dayIndices } from './rules.js';
 import { ring } from './ring.js';
+import { makeSlider } from './slide.js';
+import { attachSearch } from './search.js';
 import { esc, fmtTemp, fmtWind, windUnit, fmtTime, fmtDay, mean, round, minOf, maxOf, distKm } from './util.js';
 
-let root, mapCtl, place = null, date = null, homeB = null;
+let root, mapCtl, slider, place = null, date = null, homeB = null;
 const W = { fill: 'rgba(255,255,255,.16)', accent: '#a8e3df', track: 'rgba(255,255,255,.22)', halo: 'rgba(255,255,255,.08)', light: true, size: 76 };
 
 export function initExplore(el) {
@@ -16,21 +18,11 @@ export function initExplore(el) {
   root.innerHTML = `<div class="eTop"><input type="search" id="e-q" placeholder="Search a place" autocomplete="off" enterkeyhint="search"><input type="date" id="e-date" value="${today}"></div>
     <ul class="results eRes hidden" id="e-res"></ul>
     <div class="emap"><div class="map" id="e-map"></div><div class="layers" id="e-layers"></div></div>
-    <div class="ebot"><div class="blue" id="e-blue"><div class="headrow"><span class="place">Search any place</span></div><div class="small" style="opacity:.8;margin-top:6px">Pick a date up to 15 days ahead for the forecast, or any later date for what is typical then.</div></div><div class="sheet" id="e-sheet"></div></div>`;
+    <div class="panel below-search" id="e-panel"><div class="blue" id="e-blue"><div class="handle"></div><div id="e-head"><div class="headrow"><span class="place">Search any place</span></div><div class="small" style="opacity:.8;margin-top:6px">Streets, areas, landmarks, towns. Pick a date up to 15 days ahead for the forecast, or any later date for what is typical then.</div></div></div><div class="sheet" id="e-sheet"></div></div>`;
+  slider = makeSlider(root.querySelector('#e-panel'), root.querySelector('#e-blue'), root.querySelector('#e-sheet'));
   const q = root.querySelector('#e-q'), res = root.querySelector('#e-res');
-  let tmr;
-  q.addEventListener('input', () => { clearTimeout(tmr); if (q.value.trim().length < 2) { res.classList.add('hidden'); return; } tmr = setTimeout(() => search(q.value.trim()), 350); });
-  q.addEventListener('keydown', e => { if (e.key === 'Enter') { clearTimeout(tmr); search(q.value.trim()); } });
+  attachSearch(q, res, p => { q.value = p.name; place = { name: p.label || p.name, lat: p.lat, lon: p.lon }; show(); });
   root.querySelector('#e-date').addEventListener('change', e => { date = e.target.value || today; if (place) show(); });
-  async function search(term) {
-    try {
-      const list = await api.searchPlaces(term);
-      res.innerHTML = list.length ? list.map((p, k) => `<li data-k="${k}"><b>${esc(p.name)}</b> <span class="muted small">${esc([p.admin1, p.country].filter(Boolean).join(', '))}</span></li>`).join('') : '<li class="muted">No places found</li>';
-      res.classList.remove('hidden');
-      res.onclick = e => { const li = e.target.closest('li[data-k]'); if (!li) return; const p = list[+li.dataset.k]; res.classList.add('hidden'); q.value = p.name; q.blur();
-        place = { name: p.name + (p.admin1 ? ', ' + p.admin1 : ''), lat: p.latitude, lon: p.longitude }; show(); };
-    } catch { res.innerHTML = '<li class="muted">Search needs a connection</li>'; res.classList.remove('hidden'); }
-  }
 }
 export function showExplore() {
   if (!mapCtl) {
@@ -38,11 +30,13 @@ export function showExplore() {
     mapCtl = makeMap(root.querySelector('#e-map'), { lat: h0?.lat ?? 20, lon: h0?.lon ?? 78, zoom: 6 });
     layerButtons(mapCtl, root.querySelector('#e-layers'));
   }
-  setTimeout(() => mapCtl.map.invalidateSize(), 60);
+  setTimeout(() => { mapCtl.map.invalidateSize(); slider.refresh(); }, 60);
 }
 
 async function show() {
-  const s = state.settings; const sheet = root.querySelector('#e-sheet'); const blue = root.querySelector('#e-blue');
+  const s = state.settings; const sheet = root.querySelector('#e-sheet'); const blue = root.querySelector('#e-head');
+  slider.set(false);
+  mapCtl.setOffset(root.querySelector('#e-blue').offsetHeight / 2 - 30);
   mapCtl.setView(place.lat, place.lon, 8);
   blue.innerHTML = `<div class="headrow"><span class="place">${esc(place.name)}</span></div><div class="small" style="opacity:.8;margin-top:6px">Loading…</div>`;
   sheet.innerHTML = '<div class="loading" style="position:relative;padding:30px"><div><div class="spin"></div>Reading the place…</div></div>';
@@ -68,6 +62,7 @@ async function show() {
       <div>${ring({ ...W, value: rainP ?? '–', unit: '%', cur: rainP, min: 0, max: 100, minLabel: 0, maxLabel: 100 })}<div>Rain ${isFc ? 'chance' : 'days'}</div></div>
       <div>${ring({ ...W, value: wind != null ? fmtWind(wind, s) : '–', unit: windUnit(s), cur: wind, min: 0, max: Math.max(40, (n?.wind ?? 0) * 2), minLabel: 0, maxLabel: '' })}<div>Wind peak</div></div>
     </div>`;
+  requestAnimationFrame(() => { slider.refresh(); mapCtl.setOffset(Math.max(0, root.querySelector('#e-blue').offsetHeight / 2 - 35)); mapCtl.recentre(); });
   // Sheet
   const about = placeAbout({ elev, coast: b.coast, terrain: b.terrain, lat: place.lat });
   let hl = [];

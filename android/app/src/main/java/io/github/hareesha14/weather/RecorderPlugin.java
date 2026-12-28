@@ -71,7 +71,7 @@ public class RecorderPlugin extends Plugin {
         RecorderService.file(c).delete();
         RecorderService.prefs(c).edit()
             .putBoolean("active", true).putLong("startedAt", now).putLong("lastSampleAt", 0)
-            .putInt("interval", call.getInt("intervalSec", 30)).apply();
+            .putInt("interval", call.getInt("intervalSec", 120)).putInt("still", call.getInt("stillSec", 600)).apply();
         try {
             ContextCompat.startForegroundService(c, new Intent(c, RecorderService.class));
         } catch (Exception e) {
@@ -108,7 +108,8 @@ public class RecorderPlugin extends Plugin {
         r.put("running", RecorderService.running);
         r.put("startedAt", p.getLong("startedAt", 0));
         r.put("lastSampleAt", p.getLong("lastSampleAt", 0));
-        r.put("interval", p.getInt("interval", 30));
+        r.put("interval", p.getInt("interval", 120));
+        r.put("still", p.getInt("still", 600));
         SensorManager sm = (SensorManager) c.getSystemService(Context.SENSOR_SERVICE);
         r.put("barometer", sm != null && sm.getDefaultSensor(Sensor.TYPE_PRESSURE) != null);
         r.put("bgLocation", Build.VERSION.SDK_INT < 29 || ContextCompat.checkSelfPermission(c, Manifest.permission.ACCESS_BACKGROUND_LOCATION) == PackageManager.PERMISSION_GRANTED);

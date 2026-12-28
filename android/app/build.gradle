@@ -16,7 +16,7 @@ android {
         // Every GitHub build gets a higher number, so a new APK installs over the old one.
         def buildNo = (System.getenv("BUILD_NUMBER") ?: "1").toInteger()
         versionCode buildNo
-        versionName "1." + buildNo
+        versionName "2." + buildNo
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.

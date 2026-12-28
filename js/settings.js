@@ -4,6 +4,8 @@ import { esc, toast } from './util.js';
 import { askPermission, notify } from './notify.js';
 import { NATIVE } from './native.js';
 import { go } from './app.js';
+import { attachSearch } from './search.js';
+import { stormStatus, configureStormWatch, stormCheckNow } from './storm.js';
 
 let root;
 export function initSettings(el) { root = el; }
@@ -18,7 +20,7 @@ export function showSettings({ onboarding = false } = {}) {
       <div id="s-home" class="${s.home ? '' : 'muted'}">${s.home ? `<b>${esc(s.home.name)}</b><div class="small muted">${s.home.lat.toFixed(3)}, ${s.home.lon.toFixed(3)}</div>` : 'Not set yet'}</div>
       <div class="btnrow" style="margin-top:10px"><button class="btn" id="s-gps">Use my location</button></div>
       ${onboarding ? '' : `<label class="checks" style="margin-top:12px"><span><input type="checkbox" id="s-follow" ${s.followGps !== false ? 'checked' : ''}> Today shows where I am right now (GPS)</span></label><div class="small muted">Garden always uses the home place.</div>`}
-      <div class="field" style="margin:12px 0 0"><label for="s-q">Or search</label><input type="search" id="s-q" placeholder="Town or area" autocomplete="off"></div>
+      <div class="field" style="margin:12px 0 0"><label for="s-q">Or search</label><input type="search" id="s-q" placeholder="Town, area or street" autocomplete="off"></div>
       <ul class="results hidden" id="s-res"></ul>
     </div>
     ${onboarding ? '' : `
@@ -31,7 +33,9 @@ export function showSettings({ onboarding = false } = {}) {
     <div class="card">
       <div class="field"><label>How many events to show and alert on</label><div class="seg" id="s-a">${['fewer', 'normal', 'more'].map(v => `<button data-v="${v}" class="${s.alertLevel === v ? 'on' : ''}">${v[0].toUpperCase() + v.slice(1)}</button>`).join('')}</div></div>
       <label class="checks" style="margin-bottom:8px"><span><input type="checkbox" id="s-n" ${s.notify ? 'checked' : ''}> Notifications for warnings</span></label>
-      <div class="small muted">Alerts come while the app is open or tracking. A web app can't check the weather on its own in the background.</div>
+      ${NATIVE ? `<label class="checks" style="margin:4px 0 6px"><span><input type="checkbox" id="s-storm" ${s.stormWatch !== false ? 'checked' : ''}> Storm watch: check every 30 minutes, also when the app is closed</span></label>
+      <div class="small muted" id="s-stormst">Warns when pressure falls fast, wind picks up, or storms build, even if the sky still looks clear.</div>
+      <div class="btnrow" style="margin-top:8px"><button class="btn ghost" id="s-stormnow">Check now</button></div>` : `<div class="small muted">Alerts come while the app is open or tracking. The Android app can also check every 30 minutes when it is closed.</div>`}
       <div class="btnrow" style="margin-top:10px"><button class="btn ghost" id="s-test">Send a test alert</button></div>
     </div>
     <h3>Garden zones</h3>
@@ -46,9 +50,23 @@ export function showSettings({ onboarding = false } = {}) {
       <div class="small muted" style="margin:10px 0 8px">Open sides:</div>
       <div class="checks">${sides('ground')}</div>
     </div>
+    <h3>Extra data sources</h3>
+    <div class="card">
+      <div class="small muted" style="margin-bottom:10px">Optional. Your own free logins give finer city detail. They are saved only on this phone, never in the app's code. The app works without them.</div>
+      <b>Meteomatics</b> <span class="small muted">weather at about 90 m detail</span>
+      <div class="field" style="margin:8px 0 8px"><label for="s-mmu">API username</label><input type="text" id="s-mmu" autocomplete="off" autocapitalize="off" spellcheck="false" value="${esc(s.keys?.mmUser || '')}"></div>
+      <div class="field" style="margin:0 0 6px"><label for="s-mmp">API password</label><input type="password" id="s-mmp" autocomplete="off" value="${esc(s.keys?.mmPass || '')}"></div>
+      <div class="small muted" id="s-mmst" style="margin-bottom:12px"></div>
+      <b>WAQI</b> <span class="small muted">live readings from air quality monitors</span>
+      <div class="field" style="margin:8px 0 6px"><label for="s-wq">Token</label><input type="text" id="s-wq" autocomplete="off" autocapitalize="off" spellcheck="false" value="${esc(s.keys?.waqi || '')}"></div>
+      <div class="small muted" id="s-wqst" style="margin-bottom:10px"></div>
+      <div class="btnrow"><button class="btn" id="s-keys">Save and test</button><button class="btn ghost" id="s-keysclear">Remove</button></div>
+    </div>
     <h3>Data and credits</h3>
     <div class="card small">
       <p>Weather, air quality, history, elevation and place search: <a href="https://open-meteo.com" target="_blank" rel="noopener">Open-Meteo.com</a>, CC BY 4.0, free for non-commercial use.</p>
+      <p>Place search: OpenStreetMap via Photon (komoot) and Nominatim. Routes: OSRM. Built-up areas: OpenStreetMap via Overpass.</p>
+      <p>Optional: Meteomatics weather (with your own account) and air quality monitors from the World Air Quality Index Project (aqicn.org) and the agencies that run them.</p>
       <p>Satellite imagery: NASA GIBS / Worldview. Radar: RainViewer (personal use). Map and place names: © OpenStreetMap contributors (Nominatim). Coastlines: Natural Earth.</p>
       <p>Your home place, garden zones and sessions are stored only on this phone.</p>
       <div class="btnrow"><button class="btn ghost" id="s-refresh">Refresh data now</button><button class="btn ghost" id="s-clear">Clear all saved data</button></div>
@@ -58,7 +76,7 @@ export function showSettings({ onboarding = false } = {}) {
   const setHome = async (lat, lon, name) => {
     name = name || await api.placeName(lat, lon);
     setSettings({ home: { name, lat: +lat.toFixed(4), lon: +lon.toFixed(4) } });
-    toast('Home set to ' + name);
+    toast('Home set to ' + name); configureStormWatch();
     go('today'); refreshHome({ force: true }).catch(e => toast(e.status === 429 ? 'The free weather service limit was reached. It resets tomorrow.' : 'Could not load weather. Check the connection.'));
   };
   root.querySelector('#s-gps').onclick = () => {
@@ -66,13 +84,7 @@ export function showSettings({ onboarding = false } = {}) {
     toast('Finding your location…');
     navigator.geolocation.getCurrentPosition(p => setHome(p.coords.latitude, p.coords.longitude), e => toast('Location blocked: ' + (e.message || 'allow it in Chrome settings')), { enableHighAccuracy: true, timeout: 20000 });
   };
-  const q = root.querySelector('#s-q'), res = root.querySelector('#s-res'); let tmr;
-  q.oninput = () => { clearTimeout(tmr); if (q.value.trim().length < 2) return res.classList.add('hidden'); tmr = setTimeout(async () => {
-    try { const list = await api.searchPlaces(q.value.trim());
-      res.innerHTML = list.map((p, k) => `<li data-k="${k}"><b>${esc(p.name)}</b> <span class="muted small">${esc([p.admin1, p.country].filter(Boolean).join(', '))}</span></li>`).join('') || '<li class="muted">No places found</li>';
-      res.classList.remove('hidden');
-      res.onclick = e => { const li = e.target.closest('li[data-k]'); if (!li) return; const p = list[+li.dataset.k]; setHome(p.latitude, p.longitude, p.name); };
-    } catch { toast('Search needs a connection'); } }, 350); };
+  attachSearch(root.querySelector('#s-q'), root.querySelector('#s-res'), p => setHome(p.lat, p.lon, p.label || p.name));
   if (onboarding) return;
   const seg = (id, fn) => root.querySelector(id).onclick = e => { const b = e.target.closest('button'); if (!b) return; b.parentNode.querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b)); fn(b.dataset.v); notifyListeners(); };
   seg('#s-t', v => setSettings({ units: { ...state.settings.units, temp: v } }));
@@ -81,7 +93,7 @@ export function showSettings({ onboarding = false } = {}) {
   root.querySelector('#s-follow').onchange = e => { setSettings({ followGps: e.target.checked }); refreshHome().catch(() => {}); };
   root.querySelector('#s-n').onchange = async e => {
     if (e.target.checked) { const r = await askPermission(); if (r !== 'granted') { e.target.checked = false; toast(NATIVE ? 'Notifications are blocked. Allow them for Weather analysis in your phone settings, under Apps.' : 'Notifications are blocked. Allow them for this app in Chrome.'); return; } }
-    setSettings({ notify: e.target.checked });
+    setSettings({ notify: e.target.checked }); configureStormWatch();
   };
   root.querySelector('#s-test').onclick = async () => {
     if (!state.settings.notify) return toast('Turn on notifications first.');
@@ -93,6 +105,37 @@ export function showSettings({ onboarding = false } = {}) {
   });
   const sun = () => { const zones = structuredClone(state.settings.zones); zones.ground.sunFrom = +root.querySelector('#s-sf').value; zones.ground.sunTo = +root.querySelector('#s-st').value; setSettings({ zones }); notifyListeners(); };
   root.querySelector('#s-sf').onchange = sun; root.querySelector('#s-st').onchange = sun;
+  const storm = root.querySelector('#s-storm');
+  if (storm) {
+    storm.onchange = async e => {
+      if (e.target.checked) { const r = await askPermission(); if (r !== 'granted') { e.target.checked = false; toast('Notifications are blocked. Allow them for Weather analysis in your phone settings, under Apps.'); return; } setSettings({ notify: true }); }
+      setSettings({ stormWatch: e.target.checked }); await configureStormWatch(); showStormStatus();
+    };
+    const showStormStatus = async () => { const st = await stormStatus(); const el = root.querySelector('#s-stormst'); if (el && st) el.textContent = st; };
+    showStormStatus();
+    root.querySelector('#s-stormnow').onclick = async () => {
+      if (!state.settings.notify || state.settings.stormWatch === false) return toast('Turn on notifications and storm watch first.');
+      await configureStormWatch(); toast('Checking…');
+      const r = await stormCheckNow(); toast(r ? 'Storm watch: ' + r : 'Could not check just now.'); showStormStatus();
+    };
+  }
+  root.querySelector('#s-keys').onclick = async () => {
+    const keys = { mmUser: root.querySelector('#s-mmu').value.trim(), mmPass: root.querySelector('#s-mmp').value, waqi: root.querySelector('#s-wq').value.trim() };
+    setSettings({ keys });
+    const mmst = root.querySelector('#s-mmst'), wqst = root.querySelector('#s-wqst'); const h = state.here || s.home;
+    if (keys.mmUser && keys.mmPass) {
+      mmst.textContent = 'Testing…';
+      try { const r = await api.meteomatics(keys.mmUser, keys.mmPass, [[h.lat, h.lon]], 1); const t = r?.[0]?.T?.[0]; mmst.textContent = t != null ? `Working: ${Math.round(t * 10) / 10}° right here now. Used today: ${api.mmUsedToday()} of 400.` : 'Connected, but no data came back.'; }
+      catch (e) { mmst.textContent = e.auth ? 'Meteomatics did not accept this username and password.' : e.limit ? 'Today\'s allowance is used up. It resets tomorrow.' : NATIVE ? 'Could not reach Meteomatics. Check the connection and try again.' : 'Meteomatics works in the Android app; this browser blocked the request.'; }
+    } else mmst.textContent = keys.mmUser || keys.mmPass ? 'Enter both the username and the password.' : '';
+    if (keys.waqi) {
+      wqst.textContent = 'Testing…';
+      try { const r = await api.waqiNearest(keys.waqi, h.lat, h.lon); wqst.textContent = `Working: nearest monitor ${r.name}${r.km != null ? ` (${r.km} km)` : ''}, AQI ${r.aqi}.`; }
+      catch (e) { wqst.textContent = e.waqi ? 'WAQI did not accept this token.' : 'Could not reach WAQI. Check the connection and try again.'; }
+    } else wqst.textContent = '';
+    refreshHome({ force: true }).catch(() => {});
+  };
+  root.querySelector('#s-keysclear').onclick = () => { setSettings({ keys: {} }); showSettings(); toast('Removed'); };
   root.querySelector('#s-refresh').onclick = () => { refreshHome({ force: true }).then(() => toast('Updated')).catch(() => toast('Could not update. Check the connection.')); };
   root.querySelector('#s-clear').onclick = () => { if (confirm('Delete your home place, garden settings, sessions and saved data from this phone?')) { localStorage.clear(); location.reload(); } };
 }

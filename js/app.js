@@ -8,6 +8,9 @@ import { initSettings, showSettings } from './settings.js';
 import { toast } from './util.js';
 import { DEMO } from './api.js';
 import { NATIVE, checkForUpdate } from './native.js';
+import { configureStormWatch } from './storm.js';
+import { askPermission } from './notify.js';
+import { setSettings } from './state.js';
 
 const screens = ['today', 'detail', 'analyse', 'garden', 'explore', 'settings'];
 let currentScreen = null;
@@ -43,13 +46,24 @@ function boot() {
   setInterval(() => { if (document.visibilityState === 'visible' && state.settings.home) load(); }, 15 * 60e3);
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && state.settings.home) load(); });
   if ('serviceWorker' in navigator && !DEMO && !NATIVE) navigator.serviceWorker.register('sw.js').catch(() => {});
-  if (NATIVE) { document.documentElement.classList.add('native'); setTimeout(() => checkForUpdate(toast), 5000); }
+  if (NATIVE) { document.documentElement.classList.add('native'); setTimeout(() => checkForUpdate(toast), 5000); setTimeout(stormOnboard, 4000); }
 }
 let loading = false;
 async function load() {
   if (loading) return; loading = true;
-  try { await refreshHome(); }
+  try { await refreshHome(); configureStormWatch(); }
   catch (e) { console.error(e); const msg = e.status === 429 ? 'The free weather service limit was reached. It resets tomorrow.' : 'Could not load the weather. Check the connection, then reopen the app to try again.'; toast(msg); showLoadError(msg); }
   finally { loading = false; }
 }
 boot();
+
+// Version 2: offer storm watch once (it needs notifications).
+async function stormOnboard() {
+  if (!state.settings.home || localStorage.getItem('wx.storm.asked')) { configureStormWatch(); return; }
+  localStorage.setItem('wx.storm.asked', '1');
+  if (!state.settings.notify && confirm('New: storm watch. The app can check the weather every 30 minutes, also when it is closed, and warn you when pressure falls fast with rising wind or storms build. Allow notifications for it?')) {
+    const r = await askPermission();
+    if (r === 'granted') { setSettings({ notify: true, stormWatch: true }); toast('Storm watch is on. You can change it in Settings.'); }
+  }
+  configureStormWatch();
+}

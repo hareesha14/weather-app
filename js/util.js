@@ -35,6 +35,8 @@ export const defaults = {
   alertLevel: 'normal', // fewer | normal | more
   followGps: true,
   notify: false,
+  stormWatch: true,
+  keys: {}, // your own data-source logins (Meteomatics, WAQI), kept only on this phone
   zones: {
     terrace: { name: 'Covered terrace', covered: true, open: { N: true, E: true, S: false, W: false }, sunFrom: 7, sunTo: 11 },
     ground: { name: 'Open ground', covered: false, open: { N: false, E: true, S: true, W: true }, sunFrom: 8, sunTo: 14 }
