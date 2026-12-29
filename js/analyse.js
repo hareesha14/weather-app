@@ -191,7 +191,7 @@ function run() {
       const lr = sess?.route[sess.route.length - 1];
       const city = sess?.mode === 'city';
       if (sess && lr && distKm(lr[0], lr[1], lastFix.lat, lastFix.lon) > (city ? 0.25 : 0.5) && Date.now() - (sess.lastRouteT || 0) > (city ? 30e3 : 60e3)) { sess.lastRouteT = Date.now(); ingest({ t: Date.now(), lat: lastFix.lat, lon: lastFix.lon, acc: lastFix.acc, r: 1 }, true); saveActive(); }
-    }, err => sess && addNote(null, 'Location problem', err.message || 'Could not read location.'), { enableHighAccuracy: true, maximumAge: 5000, timeout: 30000 });
+    }, err => sess && !DRIVE && addNote(null, 'Location problem', err.message || 'Could not read location.'), { enableHighAccuracy: true, maximumAge: 5000, timeout: 30000 });
     // every 30 s: is a reading due? 2 min while moving, 10 min while staying put
     clearInterval(sampler); sampler = setInterval(() => {
       const lp = [...(sess?.points || [])].reverse().find(q => q.lat != null) || sess?.points[sess.points.length - 1];
@@ -546,15 +546,21 @@ function renderRunning(force = false) {
   } else {
   blueSig = bsig;
   const B = { fill: 'rgba(255,255,255,.16)', accent: '#a8e3df', track: 'rgba(255,255,255,.22)', halo: 'rgba(255,255,255,.08)', light: true, size: 76 };
-  root.querySelector('#a-head').innerHTML = `<div class="ready"><div><div class="small" style="opacity:.8">Tracking · ${round(dist(), 1)} km · ${sess.points.length} readings${esc(place)}</div><div class="timer" id="a-timer">${timerTxt}</div><div class="small" style="opacity:.75" id="a-ago">${agoTxt}</div></div><div class="stopcol"><button class="stopbtn" id="a-stop">Stop</button><div class="seg amode mini nodrag" id="a-rmode"><button data-am="city" class="${sess.mode === 'city' ? 'on' : ''}">City</button><button data-am="long" class="${sess.mode !== 'city' ? 'on' : ''}">Long trip</button></div></div></div>
-    <div class="rings4">
-      <div>${ring({ ...B, value: H.cur ?? '–', unit: 'm', cur: H.cur, min: H.min, max: H.max, minLabel: H.min != null ? Math.round(H.min) : '', maxLabel: H.max != null ? Math.round(H.max) : '' })}<div>Height</div></div>
+  // Stop and the mode switch stay in place; only the numbers around them are redrawn, so they are easy to tap.
+  const head = root.querySelector('#a-head');
+  if (!head.querySelector('#a-stop')) {
+    head.innerHTML = `<div class="ready"><div id="a-info"></div><div class="stopcol"><button class="stopbtn" id="a-stop">Stop</button><div class="seg amode mini nodrag" id="a-rmode"><button data-am="city">City</button><button data-am="long">Long trip</button></div></div></div><div class="rings4" id="a-rings"></div>`;
+    head.querySelector('#a-stop').onclick = () => stop();
+    head.querySelectorAll('#a-rmode button').forEach(b => b.onclick = () => setMode(b.dataset.am, true));
+  }
+  head.querySelectorAll('#a-rmode button').forEach(b => b.classList.toggle('on', (b.dataset.am === 'city') === (sess.mode === 'city')));
+  head.querySelector('#a-info').innerHTML = `<div class="small" style="opacity:.8">Tracking · ${round(dist(), 1)} km · ${sess.points.length} readings${esc(place)}</div><div class="timer" id="a-timer">${timerTxt}</div><div class="small" style="opacity:.75" id="a-ago">${agoTxt}</div>`;
+  head.querySelector('#a-rings').innerHTML = `
+      <div>${ring({ ...B, value: H.cur != null ? Math.round(H.cur) : '–', unit: 'm', cur: H.cur, min: H.min, max: H.max, minLabel: H.min != null ? Math.round(H.min) : '', maxLabel: H.max != null ? Math.round(H.max) : '' })}<div>Height</div></div>
       <div>${ring({ ...B, value: T.cur != null ? fmtTemp(T.cur, s) : '–', unit: '°', cur: T.cur, min: T.min, max: T.max, minLabel: T.min != null ? fmtTemp(T.min, s) : '', maxLabel: T.max != null ? fmtTemp(T.max, s) : '' })}<div>Temp</div></div>
       <div>${ring({ ...B, value: W.cur != null ? fmtWind(W.cur, s) : '–', unit: windUnit(s), cur: W.cur, min: W.min, max: W.max, minLabel: W.min != null ? fmtWind(W.min, s) : '', maxLabel: W.max != null ? fmtWind(W.max, s) : '' })}<div>Wind</div></div>
       <div>${ring({ ...B, value: P.cur != null ? Math.round(P.cur) : '–', unit: 'hPa', cur: P.cur, min: P.min, max: P.max, minLabel: P.min != null ? Math.round(P.min) : '', maxLabel: P.max != null ? Math.round(P.max) : '' })}<div>${useBaro ? 'Pressure (phone)' : 'Pressure'}</div></div>
-    </div>`;
-  root.querySelector('#a-stop').onclick = () => stop();
-  root.querySelectorAll('#a-rmode button').forEach(b => b.onclick = () => setMode(b.dataset.am, true));
+`;
   }
   // The sheet below is rebuilt only when it changes, so its buttons stay tappable.
   const tipBatt = REC() && recStatus && !recStatus.batteryUnrestricted, tipLoc = REC() && recStatus && !recStatus.bgLocation;
