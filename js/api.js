@@ -190,7 +190,12 @@ export async function localityName(lat, lon) {
     out = a.suburb || a.neighbourhood || a.quarter || a.village || a.hamlet || a.town || a.city_district || a.city || a.county || '';
     const city = a.city || a.town || a.state_district || '';
     if (out && city && city !== out && !/bengaluru|bangalore/i.test(out)) out = `${out}, ${city}`;
+  } catch { /* try the next service */ }
+  if (!out) try { // BigDataCloud free reverse geocoding (meant for apps looking up the phone's own position)
+    const d = await getJSON(`https://api.bigdatacloud.net/data/reverse-geocode-client?latitude=${lat.toFixed(4)}&longitude=${lon.toFixed(4)}&localityLanguage=en`, 10000);
+    out = d.locality || d.city || '';
   } catch { return ''; }
+  if (!out) return '';
   cacheSet(key, out);
   return out;
 }
@@ -242,6 +247,39 @@ export async function builtUp(points) {
     if (out.every(o => o.buildings != null)) cacheSet(key, out);
     return out;
   } catch { return points.map(() => null); }
+}
+
+// What is around a point, from OpenStreetMap (Overpass), for City mode in Analyse:
+// buildings and green spaces within 400 m (heat island estimate), and lakes, parks and woods within about 250 m.
+const OVERPASS = ['https://overpass-api.de/api/interpreter', 'https://overpass.kumi.systems/api/interpreter'];
+export async function placeAround(lat, lon) {
+  const key = 'pa.' + k(lat, lon, 3);
+  const c = cacheGet(key, 30 * 86400e3); if (c) return c;
+  if (DEMO) {
+    const i = Math.abs(Math.round(lat * 1000 + lon * 1000)) % 4;
+    return { buildings: [2600, 1400, 700, 3100][i], green: [3, 9, 14, 2][i], features: i === 2 ? [{ id: 'w1', kind: 'water', name: 'Hebbal Lake', m: 900, km: 0.15 }] : i === 1 ? [{ id: 'p1', kind: 'park', name: 'Lumbini Gardens', m: 400, km: 0.2 }] : [] };
+  }
+  const L = `${lat.toFixed(5)},${lon.toFixed(5)}`;
+  const q = `[out:json][timeout:25];way["building"](around:400,${L});out count;`
+    + `(way["leisure"~"^(park|garden|nature_reserve)$"](around:400,${L});way["landuse"~"^(grass|forest|meadow|recreation_ground|village_green|orchard|farmland)$"](around:400,${L});way["natural"~"^(wood|scrub|water|wetland|grassland)$"](around:400,${L}););out count;`
+    + `(way["natural"="water"](around:250,${L});relation["natural"="water"](around:250,${L});way["landuse"="reservoir"](around:250,${L});`
+    + `way["leisure"~"^(park|nature_reserve)$"](around:200,${L});relation["leisure"~"^(park|nature_reserve)$"](around:200,${L});`
+    + `way["landuse"="forest"](around:200,${L});way["natural"="wood"](around:200,${L});relation["natural"="wood"](around:200,${L}););out tags bb;`;
+  let d = null;
+  for (const url of OVERPASS) { try { d = await getJSON(url + '?data=' + encodeURIComponent(q), 30000); break; } catch { /* next mirror */ } }
+  if (!d) return null;
+  const els = d.elements || [];
+  const counts = els.filter(e => e.type === 'count').map(e => +(e.tags?.total ?? e.tags?.ways ?? 0));
+  const features = els.filter(e => e.type !== 'count' && e.bounds).map(e => {
+    const t = e.tags || {}, b = e.bounds;
+    const kind = t.natural === 'water' || t.landuse === 'reservoir' ? 'water' : t.leisure ? 'park' : 'trees';
+    const m = Math.round(distKmPts([[b.minlon, b.minlat], [b.maxlon, b.maxlat]]) * 1000); // size across, from its outline box
+    const cl = Math.min(Math.max(lat, b.minlat), b.maxlat), co = Math.min(Math.max(lon, b.minlon), b.maxlon);
+    return { id: e.type[0] + e.id, kind, name: t['name:en'] || t.name || '', m, km: Math.round(distKmPts([[lon, lat], [co, cl]]) * 100) / 100 };
+  });
+  const out = { buildings: counts[0] ?? null, green: counts[1] ?? null, features };
+  if (out.buildings != null) cacheSet(key, out);
+  return out;
 }
 
 // ---------- Your own data keys (stored only on this phone, entered in Settings) ----------

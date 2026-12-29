@@ -71,7 +71,8 @@ public class RecorderPlugin extends Plugin {
         RecorderService.file(c).delete();
         RecorderService.prefs(c).edit()
             .putBoolean("active", true).putLong("startedAt", now).putLong("lastSampleAt", 0)
-            .putInt("interval", call.getInt("intervalSec", 120)).putInt("still", call.getInt("stillSec", 600)).apply();
+            .putInt("interval", call.getInt("intervalSec", 120)).putInt("still", call.getInt("stillSec", 600))
+            .putInt("routeM", call.getInt("routeM", 500)).apply();
         try {
             ContextCompat.startForegroundService(c, new Intent(c, RecorderService.class));
         } catch (Exception e) {
@@ -89,6 +90,20 @@ public class RecorderPlugin extends Plugin {
         if (getPermissionState("location") != PermissionState.GRANTED) { call.reject("Location is not allowed", "NOT_AUTHORIZED"); return; }
         try { ContextCompat.startForegroundService(c, new Intent(c, RecorderService.class)); call.resolve(); }
         catch (Exception e) { call.reject("Could not restart tracking: " + e.getMessage(), "START_FAILED"); }
+    }
+
+    /** City / Long trip switch during a session: new reading times and route spacing, same session file. */
+    @PluginMethod
+    public void setIntervals(PluginCall call) {
+        Context c = getContext();
+        android.content.SharedPreferences p = RecorderService.prefs(c);
+        p.edit().putInt("interval", call.getInt("intervalSec", p.getInt("interval", 120)))
+            .putInt("still", call.getInt("stillSec", p.getInt("still", 600)))
+            .putInt("routeM", call.getInt("routeM", p.getInt("routeM", 500))).apply();
+        if (p.getBoolean("active", false)) {
+            try { ContextCompat.startForegroundService(c, new Intent(c, RecorderService.class)); } catch (Exception ignored) { }
+        }
+        call.resolve();
     }
 
     @PluginMethod

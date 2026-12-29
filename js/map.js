@@ -59,6 +59,36 @@ async function radarCheck(frame, lat, lon) {
   return { covered, rain };
 }
 const hhmm = t => new Date(t).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' });
+// Rain on the radar near a place (for City mode in Analyse): nearest echo within `km`, its direction and how
+// much of the circle has rain. Uses the newest radar scan. Returns { covered, near: null | { km, dir, share }, time }.
+export async function radarNear(lat, lon, km = 8) {
+  const frame = await radarFrame(); if (!frame) throw new Error('no radar');
+  const z = 7, n = 2 ** z, r = lat * Math.PI / 180;
+  const fx = (lon + 180) / 360 * n, fy = (1 - Math.log(Math.tan(r) + 1 / Math.cos(r)) / Math.PI) / 2 * n;
+  const kmPx = 40075 * Math.cos(r) / n / 256; const R = Math.ceil(km / kmPx);
+  const gx = Math.floor(fx * 256), gy = Math.floor(fy * 256); // pixel in the whole-world grid at this zoom
+  const tiles = new Map();
+  for (const tx of new Set([Math.floor((gx - R) / 256), Math.floor((gx + R) / 256)]))
+    for (const ty of new Set([Math.floor((gy - R) / 256), Math.floor((gy + R) / 256)])) tiles.set(`${tx},${ty}`, null);
+  await Promise.all([...tiles.keys()].map(async key => {
+    const [tx, ty] = key.split(',').map(Number);
+    try { tiles.set(key, pixels(await readableImage(`${frame.host}${frame.path}/256/${z}/${tx}/${ty}/2/1_1.png`))); } catch { tiles.set(key, undefined); }
+  }));
+  if ([...tiles.values()].every(v => v === undefined)) throw new Error('radar tiles unreadable');
+  let cov = null;
+  try { cov = pixels(await readableImage(`${frame.host}/v2/coverage/0/256/${z}/${Math.floor(gx / 256)}/${Math.floor(gy / 256)}/0/0_0.png`)); } catch {}
+  const covered = cov ? cov[((gy % 256) * 256 + (gx % 256)) * 4 + 3] < 60 : true;
+  let best = null, wet = 0, all = 0;
+  for (let y = gy - R; y <= gy + R; y++) for (let x = gx - R; x <= gx + R; x++) {
+    const d2 = (x - gx) ** 2 + (y - gy) ** 2; if (d2 > R * R) continue;
+    const t = tiles.get(`${Math.floor(x / 256)},${Math.floor(y / 256)}`); if (!t) continue;
+    all++;
+    if (t[(((y % 256) + 256) % 256 * 256 + ((x % 256) + 256) % 256) * 4 + 3] > 40) { wet++; if (!best || d2 < best.d2) best = { d2, dx: x - gx, dy: y - gy }; }
+  }
+  const near = best ? { km: Math.round(Math.sqrt(best.d2) * kmPx * 10) / 10, dir: (Math.atan2(best.dx, -best.dy) * 180 / Math.PI + 360) % 360, share: all ? wet / all : 0 } : null;
+  return { covered, near, time: frame.time };
+}
+
 
 // Satellite tiles redrawn as soft white cloud with see-through clear sky.
 // Tiles are always read at the satellite's own resolution and enlarged smoothly, so no hard pixel squares.

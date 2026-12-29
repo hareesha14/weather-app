@@ -55,6 +55,7 @@ public class RecorderService extends Service implements LocationListener, Sensor
     private long baroAt = 0;
     private int intervalSec = 120;   // while moving
     private int stillSec = 600;      // while staying put
+    private int routeM = 500;        // light route point spacing while moving (250 m in City mode)
     private boolean moving = false;
     private Location lastRoute;
     private long lastRouteAt = 0;
@@ -90,6 +91,7 @@ public class RecorderService extends Service implements LocationListener, Sensor
         if (!p.getBoolean("active", false)) { stopSelf(); return START_NOT_STICKY; }
         intervalSec = Math.max(30, p.getInt("interval", 120));
         stillSec = Math.max(intervalSec, p.getInt("still", 600));
+        routeM = Math.max(100, p.getInt("routeM", 500));
         if (!goForeground()) { stopSelf(); return START_NOT_STICKY; }
         if (!running) {
             running = true;
@@ -177,8 +179,9 @@ public class RecorderService extends Service implements LocationListener, Sensor
         if (isBetter(l, best)) best = l;
         // Light route point when moving, so routes on a walk or drive keep their shape.
         Location ref = lastRoute != null && lastRouteAt > lastSampleAt ? lastRoute : lastSampled;
-        if (ref != null && best != null && best.distanceTo(ref) > 500
-            && System.currentTimeMillis() - Math.max(lastSampleAt, lastRouteAt) > 60_000) sample(true);
+        long gap = routeM < 500 ? 30_000 : 60_000;
+        if (ref != null && best != null && best.distanceTo(ref) > routeM
+            && System.currentTimeMillis() - Math.max(lastSampleAt, lastRouteAt) > gap) sample(true);
     }
     @Override public void onProviderEnabled(String p) { }
     @Override public void onProviderDisabled(String p) { }

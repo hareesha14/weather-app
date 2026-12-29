@@ -19,16 +19,21 @@ import { NATIVE, Plugins } from './native.js';
 import { makeSlider } from './slide.js';
 import { attachSearch } from './search.js';
 import { runTrip, tripHead, tripSheet } from './trip.js';
+import { MODES, CITY_KM, newCity, cityPosition, cityRun } from './city.js';
 
 const KEY = 'wx.sessions.v1';
 const ACTIVE = 'wx.active.v1';
-const INTERVAL = 120; // seconds between readings while moving
-const STILL = 600;    // seconds between readings while staying put
+const STILL = 600;    // seconds between readings while staying put (both modes)
+const MODEKEY = 'wx.amode.v1'; // City or Long trip, and whether you picked it yourself
 const LAPSE = 6.5;
 const REC = () => NATIVE && Plugins.Recorder;
+const DRIVE = api.DEMO && new URLSearchParams(location.search).has('drive');
 let root, mapCtl, route, slider, mode = 'track', tripLayer = null, tripRes = null, tripBusy = false, sess = null, watchId = null, wake = null, tick = null, pullTimer = null, sampler = null;
 let lastFix = null, pulling = false, pullAgain = false, processing = false, processAgain = false, saveT = null, recStatus = null, listening = false, sheetSig = '', blueSig = '';
 
+const loadPick = () => { try { return { m: 'city', manual: false, why: '', ...JSON.parse(localStorage.getItem(MODEKEY)) }; } catch { return { m: 'city', manual: false, why: '' }; } };
+const savePick = p => { try { localStorage.setItem(MODEKEY, JSON.stringify(p)); } catch {} };
+const cfg = () => MODES[sess?.mode] || MODES.long; // sessions from before the modes existed run as Long trip
 const loadSessions = () => { try { return JSON.parse(localStorage.getItem(KEY)) || []; } catch { return []; } };
 const saveSessions = a => { try { localStorage.setItem(KEY, JSON.stringify(a.slice(0, 30))); } catch {} };
 const time = t => new Date(t).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' });
@@ -41,7 +46,7 @@ function saveActive(now = false) {
   if (now) write(); else saveT = setTimeout(write, 1500);
 }
 const loadActive = () => { try { return JSON.parse(localStorage.getItem(ACTIVE)); } catch { return null; } };
-const newSession = t => ({ start: t, points: [], route: [], notes: [], flags: {}, lastNoteH: null, baroRef: null, lastHour: null, done: 0, nativeIdx: 0, lastH: null, fcPos: null, fcAt: 0 });
+const newSession = (t, mode = 'long', manual = false) => ({ mode, modeManual: manual, city: mode === 'city' ? newCity() : null, ref: null, baroBuf: [], start: t, points: [], route: [], notes: [], flags: {}, lastNoteH: null, baroRef: null, lastHour: null, done: 0, nativeIdx: 0, lastH: null, fcPos: null, fcAt: 0 });
 
 export function initAnalyse(el) {
   root = el;
@@ -76,8 +81,15 @@ function renderIdle() {
     attachSearch(head.querySelector('#a-dest'), head.querySelector('#a-res'), p => checkTrip(p));
     head.querySelector('#a-dest').addEventListener('focus', () => slider.set(true));
   } else {
-    head.innerHTML = tabs + `<div class="ready" style="margin-top:12px"><div><div class="lbl">Ready</div><div class="sub">Reads the weather every 2 minutes while you move and every 10 minutes when you stay put, and notes what changes. ${REC() ? 'Keeps going with the screen off.' : 'Keep the app open while tracking.'}</div></div><button class="startbtn" id="a-start">Start</button></div>`;
+    const pk = loadPick();
+    const what = pk.m === 'city'
+      ? 'Notes each locality you enter, its air and heat, lakes and parks you pass, rain nearby and small changes.'
+      : 'Notes big height changes, hills, the coast and weather changes on the way.';
+    head.innerHTML = tabs + `<div class="ready" style="margin-top:12px"><div><div class="lbl">Ready</div><div class="sub">${what} ${REC() ? 'Keeps going with the screen off.' : 'Keep the app open while tracking.'}</div></div><button class="startbtn" id="a-start">Start</button></div>
+      <div class="amoderow"><div class="seg amode mini nodrag" id="a-mode"><button data-am="city" class="${pk.m === 'city' ? 'on' : ''}">City</button><button data-am="long" class="${pk.m === 'long' ? 'on' : ''}">Long trip</button></div>
+      <div class="small amodewhy">${esc(pk.manual ? 'Your pick' : pk.why || 'City unless a trip check says the trip is long')}</div></div>`;
     head.querySelector('#a-start').onclick = start;
+    head.querySelectorAll('#a-mode button').forEach(b => b.onclick = () => { savePick({ m: b.dataset.am, manual: true, why: '' }); renderIdle(); });
   }
   head.querySelectorAll('.modes button').forEach(b => b.onclick = () => { mode = b.dataset.m; renderIdle(); if (mode === 'track' && tripLayer) { tripLayer.remove(); tripLayer = null; } if (mode === 'trip' && tripRes) drawTrip(tripRes); });
   if (mode === 'trip') {
@@ -104,6 +116,8 @@ async function checkTrip(dest) {
   slider.set(false);
   try {
     tripRes = await runTrip(dest, msg => { const el = root.querySelector('#a-prog'); if (el) el.textContent = msg; });
+    const m = tripRes.km <= CITY_KM ? 'city' : 'long';
+    savePick({ m, manual: false, why: `${m === 'city' ? 'City' : 'Long trip'}, picked from your trip check (${tripRes.km >= 20 ? Math.round(tripRes.km) : tripRes.km} km)` });
     if (!sess) { renderIdle(); drawTrip(tripRes); }
   } catch (e) {
     console.error(e);
@@ -130,17 +144,18 @@ function drawTrip(res) {
 // ---------- start, restore, stop ----------
 async function start() {
   if (!REC() && !navigator.geolocation) { alert('This phone browser has no location access.'); return; }
+  const pk = loadPick(); const M = MODES[pk.m] || MODES.city;
   if (REC()) {
     let r;
-    try { r = await Plugins.Recorder.start({ intervalSec: INTERVAL, stillSec: STILL }); }
+    try { r = await Plugins.Recorder.start({ intervalSec: M.moveSec, stillSec: STILL, routeM: pk.m === 'city' ? 250 : 500 }); }
     catch (e) {
       if (e?.code === 'NOT_AUTHORIZED') { if (confirm('Weather analysis needs your location to track. Open its settings now?')) Plugins.Recorder.openAppSettings(); }
       else alert(e?.message || 'Tracking could not start.');
       return;
     }
-    sess = newSession(r.startedAt || Date.now());
+    sess = newSession(r.startedAt || Date.now(), pk.m, pk.manual);
   } else {
-    sess = newSession(Date.now());
+    sess = newSession(Date.now(), pk.m, pk.manual);
   }
   route?.setLatLngs([]); tripLayer?.remove(); tripLayer = null;
   saveActive(true);
@@ -154,7 +169,7 @@ async function restore() {
   if (REC()) {
     let st; try { st = await Plugins.Recorder.status(); } catch { return; }
     if (!st.active) { if (saved) { sess = saved; stop(true); } return; }
-    sess = saved && Math.abs(saved.start - st.startedAt) < 5000 ? saved : newSession(st.startedAt);
+    sess = saved && Math.abs(saved.start - st.startedAt) < 5000 ? saved : newSession(st.startedAt, loadPick().m, loadPick().manual);
     if (!st.running) { try { await Plugins.Recorder.resume(); } catch { /* shows as a gap in readings */ } }
     run();
     checkRecorder(false);
@@ -174,15 +189,17 @@ function run() {
       lastFix = { lat: p.coords.latitude, lon: p.coords.longitude, acc: p.coords.accuracy, alt: p.coords.altitude, t: p.timestamp };
       // light route point every ~500 m while moving, so the route keeps its shape
       const lr = sess?.route[sess.route.length - 1];
-      if (sess && lr && distKm(lr[0], lr[1], lastFix.lat, lastFix.lon) > 0.5 && Date.now() - (sess.lastRouteT || 0) > 60e3) { sess.lastRouteT = Date.now(); ingest({ t: Date.now(), lat: lastFix.lat, lon: lastFix.lon, acc: lastFix.acc, r: 1 }, true); saveActive(); }
+      const city = sess?.mode === 'city';
+      if (sess && lr && distKm(lr[0], lr[1], lastFix.lat, lastFix.lon) > (city ? 0.25 : 0.5) && Date.now() - (sess.lastRouteT || 0) > (city ? 30e3 : 60e3)) { sess.lastRouteT = Date.now(); ingest({ t: Date.now(), lat: lastFix.lat, lon: lastFix.lon, acc: lastFix.acc, r: 1 }, true); saveActive(); }
     }, err => sess && addNote(null, 'Location problem', err.message || 'Could not read location.'), { enableHighAccuracy: true, maximumAge: 5000, timeout: 30000 });
     // every 30 s: is a reading due? 2 min while moving, 10 min while staying put
     clearInterval(sampler); sampler = setInterval(() => {
       const lp = [...(sess?.points || [])].reverse().find(q => q.lat != null) || sess?.points[sess.points.length - 1];
       const moving = lastFix && lp && lp.lat != null && distKm(lp.lat, lp.lon, lastFix.lat, lastFix.lon) > 0.15;
-      if (!lp || Date.now() - lp.t >= ((moving ? INTERVAL : STILL) * 1000 - 1500)) webSample();
+      if (!lp || Date.now() - lp.t >= ((moving ? cfg().moveSec : STILL) * 1000 - 1500)) webSample();
     }, 30000);
     setTimeout(webSample, 3000);
+    if (DRIVE) { clearInterval(sampler); sampler = setInterval(webSample, 4000); }
   }
   document.addEventListener('visibilitychange', onVisible);
   clearInterval(tick); tick = setInterval(() => renderRunning(), 1000);
@@ -201,10 +218,27 @@ async function checkRecorder(atStart) {
   renderRunning(true);
 }
 
+// Switch between City and Long trip while a session runs.
+async function setMode(m, manual = true) {
+  if (!sess || sess.mode === m) return;
+  sess.mode = m; sess.modeManual = manual || sess.modeManual; sess.ref = null;
+  if (m === 'city' && !sess.city) sess.city = newCity();
+  if (manual) {
+    savePick({ m, manual: true, why: '' });
+    addNote(Date.now(), `Switched to ${MODES[m].label} mode`, m === 'city' ? 'Notes now cover each locality, its air and heat, lakes and parks, rain nearby and small changes.' : 'Notes now look for big height changes, hills, the coast and weather changes.', false, false, false);
+  }
+  if (REC()) { try { await Plugins.Recorder.setIntervals({ intervalSec: MODES[m].moveSec, stillSec: STILL, routeM: m === 'city' ? 250 : 500 }); } catch { /* older app build: keeps its reading times */ } }
+  saveActive(true); renderRunning(true);
+  if (m === 'city') process();
+}
+
 // Browser: one reading from the latest position.
 function webSample() {
   if (!sess || REC()) return;
   const s = { t: Date.now() };
+  if (DRIVE) { // test only (?demo=1&drive=1): a pretend drive across north-east Bengaluru, 300 m a reading
+    const k = sess.points.length; lastFix = { lat: 13.045 - k * 0.0019, lon: 77.612 + k * 0.0016, acc: 8, alt: 900 + (k % 7) * 6, t: Date.now() };
+  }
   if (lastFix) Object.assign(s, { lat: lastFix.lat, lon: lastFix.lon, acc: Math.round(lastFix.acc), alt: lastFix.alt != null ? Math.round(lastFix.alt) : undefined });
   ingest(s, true); saveActive(); process();
 }
@@ -245,8 +279,8 @@ async function stop(silent = false) {
   let gain = 0; const hs = sess.points.map(p => p.h).filter(x => x != null); for (let i = 1; i < hs.length; i++) if (hs[i] - hs[i - 1] > 3) gain += hs[i] - hs[i - 1];
   const km = round(dist(), 1);
   const summary = {
-    dur: dur(end - sess.start), km, readings: n,
-    line: `${km >= 0.2 ? km + ' km' : 'Stayed in one place'} · ${n} readings · ${sess.notes.length} notes`,
+    dur: dur(end - sess.start), km, readings: n, mode: sess.mode,
+    line: `${sess.mode === 'city' ? 'City · ' : sess.mode === 'long' ? 'Long trip · ' : ''}${km >= 0.2 ? km + ' km' : 'Stayed in one place'} · ${n} readings · ${sess.notes.length} notes`,
     hmin: H.min, hmax: H.max, gain: Math.round(gain), tmin: T.min, tmax: T.max
   };
   const thin = sess.points.filter(p => p.lat != null).filter((p, i, a) => a.length < 400 || i % Math.ceil(a.length / 400) === 0).map(p => ({ t: p.t, lat: round(p.lat, 5), lon: round(p.lon, 5), h: p.h }));
@@ -264,6 +298,7 @@ function ingest(s, live) {
     if (s.lat == null) return;
     const last = sess.route[sess.route.length - 1];
     if (!last || distKm(last[0], last[1], s.lat, s.lon) * 1000 > 30) { sess.route.push([round(s.lat, 5), round(s.lon, 5)]); route?.addLatLng([s.lat, s.lon]); if (live && mapCtl && document.visibilityState === 'visible') mapCtl.setView(s.lat, s.lon); }
+    if (sess.mode === 'city') cityPosition(sess, { t: s.t, lat: s.lat, lon: s.lon, acc: s.acc, live });
     return;
   }
   const pt = { t: s.t, lat: s.lat ?? null, lon: s.lon ?? null, acc: s.acc ?? null, gpsAlt: s.alt ?? null, baro: s.b ?? null, h: null, live };
@@ -280,6 +315,7 @@ function ingest(s, live) {
       route?.addLatLng([pt.lat, pt.lon]);
       if (live && mapCtl && document.visibilityState === 'visible') mapCtl.setView(pt.lat, pt.lon);
     }
+    if (sess.mode === 'city') cityPosition(sess, pt);
   }
 }
 
@@ -294,8 +330,19 @@ async function process() {
       while (sess && sess.done < sess.points.length) { analysePoint(sess.points[sess.done]); sess.done++; }
       saveActive();
       renderRunning();
+      if (sess?.mode === 'city') runCity();
     } while (processAgain && sess);
   } catch (e) { console.error(e); } finally { processing = false; }
+}
+
+// City mode: place, air, lake and radar checks run beside the weather analysis (they wait on the network).
+function runCity() {
+  const S = sess;
+  cityRun(S, {
+    isActive: () => sess === S && S.mode === 'city',
+    isDay: t => { const m = S.ctx ? modelAt(t) : null; const d = m ? S.ctx.H.is_day?.[m.j] : null; if (d != null) return d === 1; const hr = (new Date(t).getUTCHours() + 5.5) % 24; return hr >= 6.5 && hr < 18.5; },
+    note: (t, title, why, o = {}) => { if (sess === S) addNote(t, title, why, !!o.warn, o.live !== false, o.buzz ?? null); }
+  }).then(() => { if (sess === S) saveActive(); });
 }
 
 const hKey = p => `${p.lat.toFixed(4)},${p.lon.toFixed(4)}`;
@@ -340,10 +387,11 @@ function modelAt(t) {
   const j = H.time.indexOf(iso.slice(0, 13) + ':00'); if (j < 0) return null;
   const f = Number(iso.slice(14, 16)) / 60;
   const v = k => { const a = H[k]; if (!a || a[j] == null) return null; const b = a[j + 1]; return b == null ? a[j] : a[j] + (b - a[j]) * f; };
-  return { j, T: v('temperature_2m'), P: v('pressure_msl'), WS: v('wind_speed_10m') };
+  return { j, T: v('temperature_2m'), P: v('pressure_msl'), WS: v('wind_speed_10m'), WD: H.wind_direction_10m?.[j] ?? null };
 }
 
 function analysePoint(p) {
+  const M = cfg();
   if (p.h != null) sess.lastH = p.h;
   const h = p.h ?? sess.lastH ?? sess.ctx?.elev ?? null; // no GPS fix yet: use the forecast place's height
   const m = modelAt(p.t);
@@ -351,36 +399,76 @@ function analysePoint(p) {
     const dz = h - (sess.ctx.elev ?? h);
     p.T = round(m.T - dz * LAPSE / 1000, 1);
     p.P = round(m.P * Math.pow(1 - 2.25577e-5 * h, 5.25588), 1); // pressure at your height (estimate)
-    p.WS = round(m.WS, 1);
+    p.WS = round(m.WS, 1); p.WD = m.WD;
+  }
+  // A City session that turns into a long drive switches itself to Long trip (unless you picked City yourself).
+  if (sess.mode === 'city' && !sess.modeManual && p.lat != null) {
+    const s0 = sess.points.find(q => q.lat != null);
+    if (s0 && distKm(s0.lat, s0.lon, p.lat, p.lon) > CITY_KM) {
+      setMode('long', false);
+      addNote(p.t, `Switched to Long trip: you are over ${CITY_KM} km from the start`, 'From here the notes look for big height changes, hills, the coast and weather changes. You can switch back with the City button.', false, p.live, false);
+    }
   }
   if (p.baro != null) baroNotes(p, h);
   if (p.h != null) {
     if (sess.lastNoteH == null) sess.lastNoteH = p.h;
     const dz = p.h - sess.lastNoteH;
-    if (Math.abs(dz) >= 100) {
+    if (Math.abs(dz) >= M.heightM) {
       const dT = dz * LAPSE / 1000; const dP = dz * 0.115;
-      addNote(p.t, `${dz > 0 ? 'Climbed' : 'Dropped'} ${Math.round(Math.abs(dz))} m: expect about ${round(Math.abs(dT), 1)}° ${dz > 0 ? 'cooler' : 'warmer'}`,
-        `Air cools about 6.5° per 1,000 m of height. Pressure at your height is about ${Math.round(Math.abs(dP))} hPa ${dz > 0 ? 'lower' : 'higher'} because of the height change, not the weather.`, false, p.live);
+      const big = Math.abs(dz) >= 100;
+      addNote(p.t, `${dz > 0 ? 'Climbed' : 'Dropped'} ${Math.round(Math.abs(dz))} m: ${big || Math.abs(dT) >= 0.5 ? `expect about ${round(Math.abs(dT), 1)}° ${dz > 0 ? 'cooler' : 'warmer'}` : `about ${round(Math.abs(dT), 1)}° ${dz > 0 ? 'cooler' : 'warmer'} from height alone`}`,
+        `Air cools about 6.5° per 1,000 m of height. Pressure at your height is about ${Math.round(Math.abs(dP))} hPa ${dz > 0 ? 'lower' : 'higher'} because of the height change, not the weather.${big ? '' : ' Ground heights come from a 90 m map, so small bumps can be a few metres off.'}`, false, p.live, big ? null : false);
       sess.lastNoteH = p.h;
     }
   }
+  if (sess.mode === 'city') cityChanges(p, h);
   // Weather changes hour by hour where you are, also when you don't move.
   if (m && m.j !== sess.lastHour) { const first = sess.lastHour == null; sess.lastHour = m.j; hourNotes(m.j, p, first); }
+}
+
+// City: small changes in temperature and wind since the last note of that kind, whether from moving,
+// from height, or from the hour changing. The forecast comes in squares of about 10 km, corrected for your height.
+function cityChanges(p, h) {
+  const M = MODES.city; const s = state.settings;
+  if (p.T == null) return;
+  const r = sess.ref || (sess.ref = { T: p.T, h, tT: p.t, WS: p.WS, WD: p.WD, tW: p.t, place: sess.city?.cur || null });
+  const dT = round(p.T - r.T, 1);
+  if (Math.abs(dT) >= M.tempC) {
+    const fromH = r.h != null && h != null ? -(h - r.h) * LAPSE / 1000 : 0;
+    const since = `${time(r.tT)}${r.place ? ` in ${r.place}` : ''}`;
+    addNote(p.t, `${dT < 0 ? 'Cooler' : 'Warmer'} by ${fmtTemp(Math.abs(dT), s)}° than at ${since}: now ${fmtTemp(p.T, s)}°`,
+      Math.abs(fromH) >= Math.abs(dT) * 0.6 ? `Mostly from height: you are ${Math.round(Math.abs(h - r.h))} m ${h > r.h ? 'higher' : 'lower'}, and air cools about 0.65° per 100 m.`
+        : `${(p.t - r.tT) > 40 * 60e3 ? (dT < 0 ? 'The air is cooling as the day goes on' : 'The air is warming as the day goes on') : 'You moved into another forecast square'}. Forecast model (about 10 km detail), corrected for the ground height under you.`, false, p.live, false);
+    Object.assign(r, { T: p.T, h, tT: p.t, place: sess.city?.cur || r.place });
+  }
+  if (p.WS == null) return;
+  const dW = p.WS - r.WS; const turn = p.WD != null && r.WD != null ? angDiff(p.WD, r.WD) : 0;
+  if (Math.abs(dW) >= M.windKmh || (turn >= M.turnDeg && Math.max(p.WS, r.WS) >= M.turnMinKmh)) {
+    const wU = windUnit(s);
+    const title = turn >= M.turnDeg && Math.max(p.WS, r.WS) >= M.turnMinKmh ? `Wind turned to the ${compass8(p.WD)}: ${fmtWind(p.WS, s)} ${wU}`
+      : `Wind ${dW > 0 ? 'picking up' : 'easing'}: ${fmtWind(p.WS, s)} ${wU} (was ${fmtWind(r.WS, s)} at ${time(r.tW)})`;
+    addNote(p.t, title, dW > 0 ? 'More air flow is reaching the ground. Between tall buildings it funnels and gusts; in sheltered streets it feels calmer.' : 'Lighter wind lets heat and traffic fumes linger at street level.', false, p.live, false);
+    Object.assign(r, { WS: p.WS, WD: p.WD, tW: p.t });
+  }
 }
 
 // Measured pressure from the phone. Height alone moves pressure by about 0.12 hPa per metre and
 // pressure has a normal daily swing; both are taken out, and what is left is the weather.
 function baroNotes(p, h) {
-  const adj = p.baro + (h ?? 0) * 0.12;
+  const M = cfg();
+  // middle of the last three readings, so one odd value (a door, a tunnel, a bump in the ground map) doesn't count
+  const buf = sess.baroBuf || (sess.baroBuf = []); buf.push(p.baro + (h ?? 0) * 0.12); if (buf.length > 3) buf.shift();
+  const adj = [...buf].sort((a, b) => a - b)[Math.floor(buf.length / 2)];
   if (!sess.baroRef) { sess.baroRef = { adj, t: p.t }; return; }
   const ref = sess.baroRef; const hrs = (p.t - ref.t) / 3600e3;
-  if (hrs < 0.5) return;
+  if (hrs < M.baroMinMin / 60) return;
   const d = adj - ref.adj - (sess.ctx ? tideChange(ref.t, p.t) : 0); const rate = d / Math.max(hrs, 1) * 3;
   const span = hrs < 1.5 ? Math.round(hrs * 60) + ' min' : round(hrs, 1) + ' h';
-  if (d <= -1.5 && rate <= -1.5) {
+  const lim = M.baroHpa;
+  if (d <= -lim && rate <= -lim) {
     addNote(p.t, `Air pressure is falling: ${round(-d, 1)} hPa in ${span}`, 'Measured by your phone, after taking out height changes and the normal daily pressure swing. A steady fall often comes before wind, cloud or rain.', rate <= -3, p.live);
     sess.baroRef = { adj, t: p.t };
-  } else if (d >= 1.5 && rate >= 1.5) {
+  } else if (d >= lim && rate >= lim) {
     addNote(p.t, `Air pressure is rising: ${round(d, 1)} hPa in ${span}`, 'Measured by your phone, after taking out height changes and the normal daily swing. Rising pressure usually means settling, clearer weather.', false, p.live);
     sess.baroRef = { adj, t: p.t };
   } else if (hrs > 3) sess.baroRef = { adj, t: p.t };
@@ -397,15 +485,16 @@ function onceIn(key, t, hours) { const last = sess.flags[key]; if (last && t - l
 function hourNotes(j, p, first) {
   const ctx = sess.ctx; const H = ctx.H; const live = p.live; const t = p.t; const s = state.settings;
   const T = H.temperature_2m, WD = H.wind_direction_10m, WS = H.wind_speed_10m, G = H.wind_gusts_10m, DP = H.dew_point_2m, PP = H.precipitation_probability;
-  const day = H.is_day?.[j] === 1;
+  const day = H.is_day?.[j] === 1; const M = cfg(); const city = sess.mode === 'city';
   if (first) {
     addNote(t, `Watching the weather here: ${fmtTemp(T[j], s)}°, wind ${compass8(WD[j])} ${fmtWind(WS[j], s)} ${windUnit(s)}`,
-      `I'll note changes in temperature, wind, pressure, moisture and rain chance as they come, also if you don't move.${p.baro != null ? ' Your phone\'s pressure sensor is being read too.' : ''}`, false, false);
+      city ? `City mode: I'll note each locality you enter with its air and heat, lakes and parks you pass, rain nearby, and changes of ${fmtTemp(1, s)}° or ${fmtWind(5, s)} ${windUnit(s)}, also if you don't move.${p.baro != null ? ' Your phone\'s pressure sensor is being read too.' : ''}`
+        : `Long trip mode: I'll note big height changes, hills and the coast, and changes in temperature, wind, pressure, moisture and rain chance as they come.${p.baro != null ? ' Your phone\'s pressure sensor is being read too.' : ''}`, false, false);
   }
-  if (T[j - 1] != null && T[j] - T[j - 1] <= -2 && onceIn('tdrop', t, 2)) addNote(t, `Temperature dropping fast: about ${Math.round(T[j - 1] - T[j])}° in an hour`, 'Cooler air is moving in: maybe a breeze, rain-cooled air, or a clear sky letting heat escape.', true, live);
-  if (T[j - 1] != null && T[j] - T[j - 1] >= 2.5 && onceIn('trise', t, 2)) addNote(t, `Warming quickly: about ${Math.round(T[j] - T[j - 1])}° in an hour`, day ? 'Strong sun is heating the ground and the air above it.' : 'Warmer air is moving in, or wind is mixing down warmer air from above.', false, live);
-  if (WD[j - 1] != null && angDiff(WD[j], WD[j - 1]) >= 60 && WS[j] >= 8 && onceIn('wshift', t, 2)) addNote(t, `Wind turned to the ${compass8(WD[j])}`, 'A wind shift can mark a front, a sea breeze or a change of air arriving.', false, live);
-  if (WS[j - 1] != null && WS[j] - WS[j - 1] >= 8 && onceIn('wup', t, 2)) addNote(t, `Wind picking up: ${fmtWind(WS[j], s)} ${windUnit(s)}`, G?.[j] ? `Gusts up to ${fmtWind(G[j], s)} ${windUnit(s)}.` : 'Stronger air flow is reaching the ground.', (G?.[j] ?? 0) >= 40, live);
+  if (!city && T[j - 1] != null && T[j] - T[j - 1] <= -M.hourTempDrop && onceIn('tdrop', t, 2)) addNote(t, `Temperature dropping fast: about ${Math.round(T[j - 1] - T[j])}° in an hour`, 'Cooler air is moving in: maybe a breeze, rain-cooled air, or a clear sky letting heat escape.', true, live);
+  if (!city && T[j - 1] != null && T[j] - T[j - 1] >= M.hourTempRise && onceIn('trise', t, 2)) addNote(t, `Warming quickly: about ${Math.round(T[j] - T[j - 1])}° in an hour`, day ? 'Strong sun is heating the ground and the air above it.' : 'Warmer air is moving in, or wind is mixing down warmer air from above.', false, live);
+  if (!city && WD[j - 1] != null && angDiff(WD[j], WD[j - 1]) >= M.turnDeg && WS[j] >= M.turnMinKmh && onceIn('wshift', t, 2)) addNote(t, `Wind turned to the ${compass8(WD[j])}`, 'A wind shift can mark a front, a sea breeze or a change of air arriving.', false, live);
+  if (!city && WS[j - 1] != null && WS[j] - WS[j - 1] >= M.windKmh && onceIn('wup', t, 2)) addNote(t, `Wind picking up: ${fmtWind(WS[j], s)} ${windUnit(s)}`, G?.[j] ? `Gusts up to ${fmtWind(G[j], s)} ${windUnit(s)}.` : 'Stronger air flow is reaching the ground.', (G?.[j] ?? 0) >= 40, live);
   if (!day && DP?.[j] != null && T[j] - DP[j] <= 1.5 && WS[j] < 8 && onceIn('mist', t, 10)) addNote(t, 'Dew or mist likely now', `The air is close to saturation (temperature ${fmtTemp(T[j], s)}°, dew point ${fmtTemp(DP[j], s)}°) and the wind is light.`, false, live);
   const pt = pressureTrend(ctx, j);
   if (pt != null && pt <= -1.2 && onceIn('pfall', t, 3)) addNote(t, 'Pressure is falling beyond its daily swing', `About ${pt} hPa in 3 hours (forecast model). A change of weather may follow in the next half day.`, pt <= -2, live);
@@ -426,11 +515,12 @@ function placeNotes(tr, coast) {
   }
 }
 
-function addNote(t, title, why, warn = false, live = true) {
+// buzz: true always sends a phone notification, false never (the note still shows here), null: warnings and the first 15 notes.
+function addNote(t, title, why, warn = false, live = true, buzz = null) {
   if (!sess) return;
   const n = { t: t || Date.now(), title, why, warn };
   sess.notes.push(n); sess.notes.sort((a, b) => b.t - a.t);
-  if (live && (warn || sess.notes.length <= 15)) notify('a.' + n.t, title, why);
+  if (live && (buzz === true || (buzz !== false && (warn || sess.notes.length <= 15)))) notify('a.' + n.t + '.' + title.length, title, why);
   saveActive();
 }
 
@@ -449,13 +539,14 @@ function renderRunning(force = false) {
   const timerTxt = `${hh ? hh + ':' : ''}${String(mm).padStart(2, '0')}:${String(ss).padStart(2, '0')}`;
   const agoTxt = last ? (ago < 1 ? 'Last reading just now' : `Last reading ${ago} min ago`) : 'Waiting for the first reading…';
   // Only the clock changes every second; the rest is redrawn when there is new data, so Stop stays easy to tap.
-  const bsig = `${sess.points.length}|${sess.done}|${useBaro}`;
+  const place = sess.mode === 'city' && sess.city?.cur ? ` · ${sess.city.cur}` : '';
+  const bsig = `${sess.points.length}|${sess.done}|${useBaro}|${sess.mode}|${place}`;
   if (!force && bsig === blueSig && root.querySelector('#a-timer')) {
     root.querySelector('#a-timer').textContent = timerTxt; root.querySelector('#a-ago').textContent = agoTxt;
   } else {
   blueSig = bsig;
   const B = { fill: 'rgba(255,255,255,.16)', accent: '#a8e3df', track: 'rgba(255,255,255,.22)', halo: 'rgba(255,255,255,.08)', light: true, size: 76 };
-  root.querySelector('#a-head').innerHTML = `<div class="ready"><div><div class="small" style="opacity:.8">Tracking · ${round(dist(), 1)} km · ${sess.points.length} readings</div><div class="timer" id="a-timer">${timerTxt}</div><div class="small" style="opacity:.75" id="a-ago">${agoTxt}</div></div><button class="stopbtn" id="a-stop">Stop</button></div>
+  root.querySelector('#a-head').innerHTML = `<div class="ready"><div><div class="small" style="opacity:.8">Tracking · ${round(dist(), 1)} km · ${sess.points.length} readings${esc(place)}</div><div class="timer" id="a-timer">${timerTxt}</div><div class="small" style="opacity:.75" id="a-ago">${agoTxt}</div></div><div class="stopcol"><button class="stopbtn" id="a-stop">Stop</button><div class="seg amode mini nodrag" id="a-rmode"><button data-am="city" class="${sess.mode === 'city' ? 'on' : ''}">City</button><button data-am="long" class="${sess.mode !== 'city' ? 'on' : ''}">Long trip</button></div></div></div>
     <div class="rings4">
       <div>${ring({ ...B, value: H.cur ?? '–', unit: 'm', cur: H.cur, min: H.min, max: H.max, minLabel: H.min != null ? Math.round(H.min) : '', maxLabel: H.max != null ? Math.round(H.max) : '' })}<div>Height</div></div>
       <div>${ring({ ...B, value: T.cur != null ? fmtTemp(T.cur, s) : '–', unit: '°', cur: T.cur, min: T.min, max: T.max, minLabel: T.min != null ? fmtTemp(T.min, s) : '', maxLabel: T.max != null ? fmtTemp(T.max, s) : '' })}<div>Temp</div></div>
@@ -463,16 +554,18 @@ function renderRunning(force = false) {
       <div>${ring({ ...B, value: P.cur != null ? Math.round(P.cur) : '–', unit: 'hPa', cur: P.cur, min: P.min, max: P.max, minLabel: P.min != null ? Math.round(P.min) : '', maxLabel: P.max != null ? Math.round(P.max) : '' })}<div>${useBaro ? 'Pressure (phone)' : 'Pressure'}</div></div>
     </div>`;
   root.querySelector('#a-stop').onclick = () => stop();
+  root.querySelectorAll('#a-rmode button').forEach(b => b.onclick = () => setMode(b.dataset.am, true));
   }
   // The sheet below is rebuilt only when it changes, so its buttons stay tappable.
   const tipBatt = REC() && recStatus && !recStatus.batteryUnrestricted, tipLoc = REC() && recStatus && !recStatus.bgLocation;
-  const sig = `${sess.notes.length}|${sess.notes[0]?.t}|${tipBatt}|${tipLoc}|${useBaro}|${!!wake}`;
+  const noBaro = REC() && recStatus && recStatus.barometer === false;
+  const sig = `${sess.notes.length}|${sess.notes[0]?.t}|${tipBatt}|${tipLoc}|${useBaro}|${!!wake}|${sess.mode}|${noBaro}|${sess.city?.radarOff}`;
   if (!force && sig === sheetSig) return;
   sheetSig = sig;
   const tips = (tipBatt ? `<div class="card small"><b>For long or overnight sessions</b><div class="muted">Let the app run in the background without battery limits, so the phone doesn't pause it.</div><div class="btnrow" style="margin-top:8px"><button class="btn ghost" id="a-batt">Allow</button></div></div>` : '')
     + (tipLoc ? `<div class="card small"><b>If the phone ever stops the app</b><div class="muted">Setting Location to "Allow all the time" lets tracking restart by itself.</div><div class="btnrow" style="margin-top:8px"><button class="btn ghost" id="a-loc">Open settings</button></div></div>` : '');
   root.querySelector('#a-sheet').innerHTML = tips + `<h3>Changes noticed</h3>` + (sess.notes.length ? `<ul class="tl">${sess.notes.map(n => `<li class="${n.warn ? 'warn' : ''}"><div class="t">${time(n.t)}: ${esc(n.title)}</div><div class="w">${esc(n.why)}</div></li>`).join('')}</ul>` : `<div class="empty">Nothing yet. Notes appear when height, wind, pressure, moisture or temperature change in a meaningful way.</div>`)
-    + `<div class="credit">${useBaro ? 'Pressure is measured by your phone at your height. Temperature, wind and moisture come from the forecast model for where you are, corrected for the ground height under you.' : 'Temperature and pressure are estimated for your height from the forecast model and the ground height under you, not measured by the phone.'} Ground heights: Open-Meteo elevation (90 m grid).${REC() ? ' Readings continue with the screen off and are saved as they come.' : !wake ? ' Screen wake lock is not available, so keep the screen on yourself.' : ''}</div>`;
+    + `<div class="credit">${useBaro ? 'Pressure is measured by your phone at your height. Temperature, wind and moisture come from the forecast model for where you are, corrected for the ground height under you.' : 'Temperature and pressure are estimated for your height from the forecast model and the ground height under you, not measured by the phone.'} Ground heights: Open-Meteo elevation (90 m grid).${noBaro ? ' This phone has no pressure sensor, so pressure is the forecast estimate.' : ''}${sess.mode === 'city' ? ` City notes: place names from OpenStreetMap Nominatim, air from WAQI monitors${state.settings.keys?.waqi ? '' : ' (add a free token in Settings; until then a model estimate)'}, lakes, parks and buildings from OpenStreetMap, rain from RainViewer radar${sess.city?.radarOff ? ' (radar does not reach this area)' : ''}. Heat and lake effects are estimates.` : ''}${REC() ? ' Readings continue with the screen off and are saved as they come.' : !wake ? ' Screen wake lock is not available, so keep the screen on yourself.' : ''}</div>`;
   root.querySelector('#a-batt')?.addEventListener('click', async () => { await Plugins.Recorder.openBatterySettings(); setTimeout(() => checkRecorder(false), 4000); });
   root.querySelector('#a-loc')?.addEventListener('click', () => { Plugins.Recorder.openAppSettings(); setTimeout(() => checkRecorder(false), 6000); });
 }
