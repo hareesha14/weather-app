@@ -61,10 +61,13 @@ export function iconFor(kind, text = '') {
   if (has('fog', 'mist')) return 'fog';
   if (has('dew')) return 'dew';
   if (has('gust')) return 'gust';
-  if (has('pressure fall', 'pressure drop', 'pressure is falling', 'falls fast')) return 'pdown';
+  if (has('pressure fall', 'pressure drop', 'pressure is falling', 'falls fast', 'pressure may dip')) return 'pdown';
   if (has('pressure rise', 'pressure is rising')) return 'pup';
   if (has('pressure')) return 'gauge';
   if (has('air quality', 'aqi', 'pm2.5', 'haze', 'smog', 'dust', 'air gets', 'poorer air', 'cleaner air')) return 'air';
+  if (has('lake', 'river', 'tank', 'water body', 'coast', 'sea')) return 'water';
+  if (has('park', 'garden', 'trees', 'green', 'wood', 'forest')) return 'tree';
+  if (has('slope', 'climb', 'height', 'hill', 'descend', 'higher', 'lower ground', 'm up', 'm down', 'valley', 'ridge')) return 'mountain';
   if (has('breeze', 'wind')) return 'wind';
   if (has('uv', 'strong sun')) return 'uv';
   if (has('heat', 'hot', 'warm', 'wilting')) return 'heat';
@@ -73,11 +76,9 @@ export function iconFor(kind, text = '') {
   if (has('high cloud', 'high layer', 'ice cloud')) return 'highcloud';
   if (has('cloud')) return 'cloud';
   if (has('clear', 'sun gets through', 'sunny', 'sunshine')) return 'sun';
-  if (has('lake', 'river', 'tank', 'water body', 'coast', 'sea')) return 'water';
-  if (has('park', 'trees', 'green', 'wood', 'forest')) return 'tree';
-  if (has('climb', 'height', 'hill', 'descend', 'higher', 'lower ground', 'm up', 'm down', 'valley', 'ridge')) return 'mountain';
   if (has('stake', 'seedling', 'plant')) return 'leaf';
-  if (has('gap', 'no reading', 'paused', 'resumed')) return 'clock';
+  if (has('gap', 'no reading', 'paused', 'resumed', 'location problem')) return 'clock';
+  if (has('watching the weather', 'switched to')) return 'gauge';
   if (has('entering', 'entered', 'locality', 'now in ', 'arrived', 'started', 'start')) return 'pin';
   return 'info';
 }
