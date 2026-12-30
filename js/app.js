@@ -16,6 +16,8 @@ import { watchTimelines } from './icons.js';
 import { closeTop } from './back.js';
 
 applyTheme();
+// Test page only (?demo=1): show script errors on screen.
+if (DEMO) { const show = m => setTimeout(() => toast('Error: ' + m, 9000), 500); window.addEventListener('error', e => show(e.message + ' @' + (e.filename || '').split('/').pop() + ':' + e.lineno)); window.addEventListener('unhandledrejection', e => show(String(e.reason?.stack || e.reason).slice(0, 200))); }
 
 const screens = ['today', 'detail', 'analyse', 'garden', 'explore', 'settings'];
 let currentScreen = null;
