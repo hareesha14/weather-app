@@ -20,7 +20,7 @@ import { makeSlider } from './slide.js';
 import { attachSearch } from './search.js';
 import { runTrip, tripHead, tripSheet } from './trip.js';
 import { MODES, CITY_KM, newCity, cityPosition, cityRun } from './city.js';
-import { T } from './theme.js';
+import { T as theme } from './theme.js';
 import { pushBack, registerPanel } from './back.js';
 import { swipeDown } from './swipe.js';
 
@@ -67,7 +67,7 @@ export function showAnalyse() {
     mapCtl = makeMap(root.querySelector('#a-map'), { lat: h0?.lat ?? 20, lon: h0?.lon ?? 78, zoom: 14, overlay: null, maxZoom: 17, ctlHost: root.querySelector('#a-rbtns') });
     layerButtons(mapCtl, root.querySelector('#a-layers'));
     mapCtl.setOffset(Math.round(root.querySelector('#a-blue').offsetHeight / 2));
-    route = L.polyline(sess ? sess.route : [], { color: T().route, weight: 5, opacity: .9 }).addTo(mapCtl.map);
+    route = L.polyline(sess ? sess.route : [], { color: theme().route, weight: 5, opacity: .9 }).addTo(mapCtl.map);
     const lastPt = sess?.route?.[sess.route.length - 1];
     if (lastPt) mapCtl.setView(lastPt[0], lastPt[1], 15);
   }
@@ -146,10 +146,10 @@ function drawTrip(res) {
   if (!mapCtl) return;
   tripLayer?.remove();
   tripLayer = L.layerGroup().addTo(mapCtl.map);
-  const line = L.polyline(res.route.coords.map(([lo, la]) => [la, lo]), { color: T().cobalt, weight: 6, opacity: .85 }).addTo(tripLayer);
+  const line = L.polyline(res.route.coords.map(([lo, la]) => [la, lo]), { color: theme().cobalt, weight: 6, opacity: .85 }).addTo(tripLayer);
   res.pts.forEach(p => {
     const warn = p.warns.some(w => w.warn);
-    L.circleMarker([p.lat, p.lon], { radius: p.role === 'via' ? 6 : 8, color: '#fff', weight: 2, fillColor: warn ? '#f2b705' : p.role === 'dest' ? T().cobalt : T().sky, fillOpacity: 1 })
+    L.circleMarker([p.lat, p.lon], { radius: p.role === 'via' ? 6 : 8, color: '#fff', weight: 2, fillColor: warn ? '#f2b705' : p.role === 'dest' ? theme().cobalt : theme().sky, fillOpacity: 1 })
       .bindTooltip(esc(p.short), { permanent: true, direction: 'top', className: 'triptip', offset: [0, -6] }).addTo(tripLayer);
   });
   try { mapCtl.map.fitBounds(line.getBounds(), { paddingTopLeft: [30, 70], paddingBottomRight: [30, root.querySelector('#a-blue').offsetHeight + 30], maxZoom: 15 }); } catch {}
@@ -559,7 +559,7 @@ function renderRunning(force = false) {
     root.querySelector('#a-timer').textContent = timerTxt; root.querySelector('#a-ago').textContent = agoTxt;
   } else {
   blueSig = bsig;
-  const B = { fill: 'rgba(255,255,255,.16)', accent: T().light, track: 'rgba(255,255,255,.22)', halo: 'rgba(255,255,255,.08)', light: true, size: 76 };
+  const B = { fill: 'rgba(255,255,255,.16)', accent: theme().light, track: 'rgba(255,255,255,.22)', halo: 'rgba(255,255,255,.08)', light: true, size: 76 };
   // Stop and the mode switch stay in place; only the numbers around them are redrawn, so they are easy to tap.
   const head = root.querySelector('#a-head');
   if (!head.querySelector('#a-stop')) {
