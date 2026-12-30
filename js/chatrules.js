@@ -278,6 +278,7 @@ function levels(vals, thr) { return vals.map(x => x == null ? null : thr.filter(
 function smooth(lv) {
   const a = [...lv];
   if (a.length >= 4) for (let k = 1; k < a.length - 1; k++) if (a[k] !== a[k - 1] && a[k - 1] === a[k + 1]) a[k] = a[k - 1];
+  if (a.length >= 5) { if (a[0] !== a[1] && a[1] === a[2]) a[0] = a[1]; const n = a.length; if (a[n - 1] !== a[n - 2] && a[n - 2] === a[n - 3]) a[n - 1] = a[n - 2]; }
   return a;
 }
 function runs(lv) { const r = []; lv.forEach((x, k) => { if (r.length && r[r.length - 1].lv === x) r[r.length - 1].to = k; else r.push({ lv: x, from: k, to: k }); }); return r; }
