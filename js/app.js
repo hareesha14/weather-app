@@ -11,6 +11,11 @@ import { NATIVE, checkForUpdate } from './native.js';
 import { configureStormWatch } from './storm.js';
 import { askPermission } from './notify.js';
 import { setSettings } from './state.js';
+import { applyTheme, T } from './theme.js';
+import { watchTimelines } from './icons.js';
+import { closeTop } from './back.js';
+
+applyTheme();
 
 const screens = ['today', 'detail', 'analyse', 'garden', 'explore', 'settings'];
 let currentScreen = null;
@@ -25,11 +30,23 @@ export function go(name, { push = true } = {}) {
   if (name === 'explore') showExplore();
   if (name === 'settings') showSettings({ onboarding: !state.settings.home });
   if (name === 'garden') document.querySelector('meta[name=theme-color]').content = '#1f6b3a';
-  else if (name !== 'today') document.querySelector('meta[name=theme-color]').content = '#0f4f58';
-  if (push && currentScreen && name !== currentScreen) history.pushState({ s: name }, '', '#' + name);
+  else document.querySelector('meta[name=theme-color]').content = T().meta;
+  if (push && currentScreen && name !== currentScreen) history.pushState({ s: name, depth: (history.state?.depth || 0) + 1 }, '', '#' + name);
   currentScreen = name;
 }
-window.addEventListener('popstate', e => go(e.state?.s || 'today', { push: false }));
+// Browser back (and the installed web app's back gesture): close what is open on top first.
+window.addEventListener('popstate', e => {
+  if (closeTop(currentScreen)) { history.pushState({ s: currentScreen, depth: (e.state?.depth || 0) + 1 }, '', '#' + currentScreen); return; }
+  go(e.state?.s || 'today', { push: false });
+});
+// Android app: the phone's back gesture calls this. Returns false when there is nothing left to go back to,
+// so the app goes to the background as usual.
+window.wxBack = () => {
+  if (closeTop(currentScreen)) return true;
+  if ((history.state?.depth || 0) > 0) { history.back(); return true; }
+  if (currentScreen && currentScreen !== 'today') { go('today', { push: false }); return true; }
+  return false;
+};
 
 function boot() {
   if (DEMO && !state.settings.home) state.settings.home = { name: 'Bengaluru (demo)', lat: 12.9716, lon: 77.5946 };
@@ -40,8 +57,10 @@ function boot() {
   initExplore(document.getElementById('scr-explore'));
   initSettings(document.getElementById('scr-settings'));
   document.getElementById('nav').onclick = e => { const b = e.target.closest('button'); if (b) go(b.dataset.go); };
-  history.replaceState({ s: 'today' }, '', location.pathname + location.search);
+  history.replaceState({ s: 'today', depth: 0 }, '', location.pathname + location.search);
+  watchTimelines();
   go('today', { push: false });
+  if (sessionStorage.getItem('wx.reopen') === 'settings' && state.settings.home) { sessionStorage.removeItem('wx.reopen'); go('settings'); }
   if (state.settings.home) load();
   setInterval(() => { if (document.visibilityState === 'visible' && state.settings.home) load(); }, 15 * 60e3);
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && state.settings.home) load(); });

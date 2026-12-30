@@ -7,10 +7,12 @@
 import * as api from './api.js';
 import { fmtTime, toast } from './util.js';
 import { NATIVE, Plugins } from './native.js';
+import { T } from './theme.js';
 
 const GIBS = 'https://gibs.earthdata.nasa.gov/wmts/epsg3857/best';
-const gibsCredit = 'Imagery: <a href="https://earthdata.nasa.gov/gibs" target="_blank" rel="noopener">NASA GIBS</a>';
-const osmCredit = '© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a>';
+// Credits stay on the map as plain text (the licences ask for them), but tapping them opens nothing.
+const gibsCredit = 'Imagery: NASA GIBS';
+const osmCredit = '© OpenStreetMap contributors';
 const REGION_ZOOM = 9; // satellite clouds are about 1–2 km per pixel: make sense up to about this zoom
 
 function satDate() { return new Date(Date.now() - 20 * 3600e3).toISOString().slice(0, 10); }
@@ -163,7 +165,7 @@ function drawModel(g, hour, show) {
   return cv.toDataURL();
 }
 
-export function makeMap(el, { lat, lon, zoom = 8, overlay = 'sat', interactive = true, maxZoom = 13 } = {}) {
+export function makeMap(el, { lat, lon, zoom = 8, overlay = 'sat', interactive = true, maxZoom = 13, ctlHost = null } = {}) {
   const map = L.map(el, { zoomControl: false, dragging: interactive, scrollWheelZoom: interactive, tap: interactive, minZoom: 4, maxZoom, worldCopyJump: true }).setView([lat, lon], zoom);
   map.attributionControl.setPrefix(false); map.attributionControl.setPosition('topright');
   const street = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: osmCredit, className: 'osm' }).addTo(map);
@@ -210,7 +212,7 @@ export function makeMap(el, { lat, lon, zoom = 8, overlay = 'sat', interactive =
       if (st.radar) { map.removeLayer(st.radar); st.radar = null; }
       if (on) {
         let frame;
-        try { frame = await radarFrame(); if (!frame) throw 0; st.radar = L.tileLayer(frame.url, { maxNativeZoom: 7, maxZoom: 13, opacity: 0.8, zIndex: 8, attribution: `Radar: <a href="https://www.rainviewer.com" target="_blank" rel="noopener">RainViewer</a> (${hhmm(frame.time)})` }).addTo(map); }
+        try { frame = await radarFrame(); if (!frame) throw 0; st.radar = L.tileLayer(frame.url, { maxNativeZoom: 7, maxZoom: 13, opacity: 0.8, zIndex: 8, attribution: `Radar: RainViewer (${hhmm(frame.time)})` }).addTo(map); }
         catch { dim(); toast('The rain radar could not be loaded just now. Try again in a few minutes.'); return false; }
         if (map.getZoom() > 8) map.setView(map.getCenter(), 8, { animate: false });
         const c = map.getCenter();
@@ -231,7 +233,7 @@ export function makeMap(el, { lat, lon, zoom = 8, overlay = 'sat', interactive =
   // Keep the satellite layer near-live
   setInterval(() => { if (st.sat && document.visibilityState === 'visible') toggle('sat', true); }, 10 * 60e3);
 
-  const dot = L.circleMarker([lat, lon], { radius: 8, color: '#fff', weight: 3, fillColor: '#2f9c9f', fillOpacity: 1 }).addTo(map);
+  const dot = L.circleMarker([lat, lon], { radius: 8, color: '#fff', weight: 3, fillColor: T().sky, fillOpacity: 1 }).addTo(map);
   let center = [lat, lon], centerZoom = zoom, offsetY = 0;
   const ctl = {
     map, toggle, dot, state: st,
@@ -240,10 +242,10 @@ export function makeMap(el, { lat, lon, zoom = 8, overlay = 'sat', interactive =
     recentre() { map.invalidateSize(); map.setView(center, (st.sat || st.modelOn) ? Math.min(centerZoom, REGION_ZOOM) : centerZoom, { animate: false }); if (offsetY) map.panBy([0, offsetY], { animate: false }); }
   };
   const btn = document.createElement('button');
-  btn.className = 'recentre'; btn.setAttribute('aria-label', 'Back to my location');
+  btn.className = ctlHost ? 'roundbtn' : 'recentre'; btn.setAttribute('aria-label', 'Back to my location');
   btn.innerHTML = '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/></svg>';
   btn.onclick = e => { e.stopPropagation(); ctl.recentre(); };
-  el.parentNode.append(btn);
+  (ctlHost || el.parentNode).append(btn);
   return ctl;
 }
 

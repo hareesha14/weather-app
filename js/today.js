@@ -6,6 +6,10 @@ import { alertFromTimeline } from './notify.js';
 import { go } from './app.js';
 import { makeSlider } from './slide.js';
 import { stormSigns, stormAlert } from './storm.js';
+import { icon } from './icons.js';
+import { openChat } from './chat.js';
+import { registerPanel } from './back.js';
+import { T } from './theme.js';
 
 let root, mapCtl, panel, slider, selDay = null, built = false;
 
@@ -20,9 +24,9 @@ export function initToday(el) {
   root.innerHTML = `
     <div class="map" id="t-map"></div>
     <div class="layers" id="t-layers"></div>
-    <button class="topbtn" id="t-set" aria-label="Settings"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></button>
     <div class="stale hidden" id="t-stale"></div>
     <div class="panel" id="t-panel">
+      <div class="mapfoot"><button class="asktab" id="t-ask" aria-label="Ask about the weather">${icon('chat')}<span>Ask</span></button><div class="rbtns" id="t-rbtns"><button class="roundbtn" id="t-set" aria-label="Settings">${icon('gear')}</button></div></div>
       <div class="blue" id="t-blue">
         <div class="handle"></div>
         <div class="headrow" id="t-head"><span class="place">Loading…</span></div>
@@ -34,21 +38,23 @@ export function initToday(el) {
         <div class="daysum" id="t-sum"></div>
         <h3 id="t-tlh">What to expect</h3>
         <ul class="tl" id="t-tl"></ul>
-        <div class="credit">Weather data: <a href="https://open-meteo.com" target="_blank" rel="noopener">Open-Meteo.com</a> (CC BY 4.0). Events are readings of forecast models and may not happen.</div>
+        <div class="credit">Weather data: Open-Meteo.com (CC BY 4.0). Events are readings of forecast models and may not happen.</div>
       </div>
     </div>`;
   root.querySelector('#t-set').onclick = () => go('settings');
+  root.querySelector('#t-ask').onclick = e => { e.stopPropagation(); openChat(); };
   root.querySelector('#t-strip').onclick = e => { e.stopPropagation(); go('detail'); };
   panel = root.querySelector('#t-panel');
   slider = makeSlider(panel, root.querySelector('#t-blue'), root.querySelector('#t-sheet'));
+  registerPanel('today', slider);
   onData(render);
 }
 
 function render(b) {
   if (!b) return;
   const s = state.settings, ctx = b.ctx, c = b.fc.current, i = ctx.i0;
-  document.querySelector('meta[name=theme-color]').content = '#0f4f58';
-  if (!mapCtl) { mapCtl = makeMap(root.querySelector('#t-map'), { lat: b.lat, lon: b.lon, zoom: 8 }); layerButtons(mapCtl, root.querySelector('#t-layers')); }
+  if (document.getElementById('scr-today').classList.contains('on')) document.querySelector('meta[name=theme-color]').content = T().meta;
+  if (!mapCtl) { mapCtl = makeMap(root.querySelector('#t-map'), { lat: b.lat, lon: b.lon, zoom: 8, ctlHost: root.querySelector('#t-rbtns') }); layerButtons(mapCtl, root.querySelector('#t-layers')); }
   // Keep the dot centred in the part of the map above the panel
   setTimeout(() => { mapCtl.setOffset(root.querySelector('#t-blue').offsetHeight / 2); mapCtl.setView(b.lat, b.lon); }, 50);
   const st = root.querySelector('#t-stale');
@@ -103,7 +109,7 @@ function renderDay(b) {
   tl.innerHTML = ev.map(e => {
     const span = e.endTime ? `${fmtTime(e.time)} to ${fmtTime(e.endTime)}` : `${fmtTime(e.time)}${['breeze', 'lowcloud', 'highcloud', 'rain'].includes(e.kind) ? ' onwards' : ''}`;
     const nextDay = e.time.slice(0, 10) !== d ? (hourOf(e.time) < 6 ? 'Tonight, ' : 'Tomorrow, ') : '';
-    return `<li class="${e.warn ? 'warn' : ''}"><div class="t">${nextDay}${span}: ${esc(e.title)}</div><div class="w">${esc(e.why)}</div></li>`;
+    return `<li class="${e.warn ? 'warn' : ''}" data-kind="${e.kind}"><div class="t">${nextDay}${span}: ${esc(e.title)}</div><div class="w">${esc(e.why)}</div></li>`;
   }).join('');
 }
 

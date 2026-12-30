@@ -6,6 +6,9 @@ import { NATIVE } from './native.js';
 import { go } from './app.js';
 import { attachSearch } from './search.js';
 import { stormStatus, configureStormWatch, stormCheckNow } from './storm.js';
+import { THEMES, themeKey } from './theme.js';
+import { chatLog, setChatLog } from './chat.js';
+import { DEFAULT_RANGES } from './chatrules.js';
 
 let root;
 export function initSettings(el) { root = el; }
@@ -29,6 +32,11 @@ export function showSettings({ onboarding = false } = {}) {
       <div class="field"><label>Temperature</label><div class="seg" id="s-t"><button data-v="C" class="${s.units.temp === 'C' ? 'on' : ''}">°C</button><button data-v="F" class="${s.units.temp === 'F' ? 'on' : ''}">°F</button></div></div>
       <div class="field" style="margin:0"><label>Wind</label><div class="seg" id="s-w"><button data-v="kmh" class="${s.units.wind === 'kmh' ? 'on' : ''}">km/h</button><button data-v="ms" class="${s.units.wind === 'ms' ? 'on' : ''}">m/s</button></div></div>
     </div>
+    <h3>Colours</h3>
+    <div class="card">
+      <div class="themes" id="s-theme">${Object.entries(THEMES).map(([k, t]) => `<button data-v="${k}" class="${themeKey() === k ? 'on' : ''}"><i style="background:linear-gradient(135deg, ${t.swatch[0]}, ${t.swatch[1]})"></i>${esc(t.name)}</button>`).join('')}</div>
+      <div class="small muted" style="margin-top:8px">Garden keeps its own green.</div>
+    </div>
     <h3>Alerts</h3>
     <div class="card">
       <div class="field"><label>How many events to show and alert on</label><div class="seg" id="s-a">${['fewer', 'normal', 'more'].map(v => `<button data-v="${v}" class="${s.alertLevel === v ? 'on' : ''}">${v[0].toUpperCase() + v.slice(1)}</button>`).join('')}</div></div>
@@ -50,6 +58,15 @@ export function showSettings({ onboarding = false } = {}) {
       <div class="small muted" style="margin:10px 0 8px">Open sides:</div>
       <div class="checks">${sides('ground')}</div>
     </div>
+    <h3 id="s-chatlog">Chat</h3>
+    <div class="card">
+      <div class="small muted" style="margin-bottom:8px">Times of day the chat uses for words like evening (hours, 0 to 24):</div>
+      ${['morning', 'afternoon', 'evening', 'night'].map(k => { const r = (s.chatRanges || {})[k] || DEFAULT_RANGES[k]; return `<div class="rangerow"><span>${k[0].toUpperCase() + k.slice(1)}</span><input type="number" min="0" max="24" data-r="${k}" data-e="0" value="${r[0]}"> to <input type="number" min="0" max="24" data-r="${k}" data-e="1" value="${r[1]}"></div>`; }).join('')}
+      <hr style="border:0;border-top:1px solid var(--line);margin:14px 0">
+      <b>Questions the chat couldn't answer</b>
+      <div class="small muted" style="margin:2px 0 8px">Kept only on this phone. Copy them and send them over, so the next version understands them.</div>
+      <div id="s-log"></div>
+    </div>
     <h3>Extra data sources</h3>
     <div class="card">
       <div class="small muted" style="margin-bottom:10px">Optional. Your own free logins give finer city detail. They are saved only on this phone, never in the app's code. The app works without them.</div>
@@ -64,7 +81,7 @@ export function showSettings({ onboarding = false } = {}) {
     </div>
     <h3>Data and credits</h3>
     <div class="card small">
-      <p>Weather, air quality, history, elevation and place search: <a href="https://open-meteo.com" target="_blank" rel="noopener">Open-Meteo.com</a>, CC BY 4.0, free for non-commercial use.</p>
+      <p>Weather, air quality, history, elevation and place search: Open-Meteo.com, CC BY 4.0, free for non-commercial use.</p>
       <p>Place search: OpenStreetMap via Photon (komoot) and Nominatim. Routes: OSRM. Built-up areas: OpenStreetMap via Overpass.</p>
       <p>Optional: Meteomatics weather (with your own account) and air quality monitors from the World Air Quality Index Project (aqicn.org) and the agencies that run them.</p>
       <p>Satellite imagery: NASA GIBS / Worldview. Radar: RainViewer (personal use). Map and place names: © OpenStreetMap contributors (Nominatim). Coastlines: Natural Earth.</p>
@@ -90,6 +107,23 @@ export function showSettings({ onboarding = false } = {}) {
   seg('#s-t', v => setSettings({ units: { ...state.settings.units, temp: v } }));
   seg('#s-w', v => setSettings({ units: { ...state.settings.units, wind: v } }));
   seg('#s-a', v => setSettings({ alertLevel: v }));
+  root.querySelector('#s-theme').onclick = e => { const b = e.target.closest('button'); if (!b || b.classList.contains('on')) return; setSettings({ theme: b.dataset.v }); sessionStorage.setItem('wx.reopen', 'settings'); location.reload(); };
+  root.querySelectorAll('input[data-r]').forEach(inp => inp.onchange = () => {
+    const k = inp.dataset.r; const cr = { ...(state.settings.chatRanges || {}) }; const r = [...(cr[k] || DEFAULT_RANGES[k])];
+    r[+inp.dataset.e] = Math.max(0, Math.min(24, Math.round(+inp.value || 0))); cr[k] = r; setSettings({ chatRanges: cr });
+  });
+  const drawLog = () => {
+    const a = chatLog(); const el = root.querySelector('#s-log');
+    el.innerHTML = a.length ? `<ul class="loglist">${a.map((x, k) => `<li><div><div>“${esc(x.q)}”</div><div class="small muted">${new Date(x.at).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })} · found: ${esc(x.found)} · ${esc(x.why)}</div></div><button class="logdel" data-k="${k}" aria-label="Delete">×</button></li>`).join('')}</ul>
+      <div class="btnrow" style="margin-top:10px"><button class="btn ghost" id="s-logcopy">Copy all</button><button class="btn ghost" id="s-logclear">Delete all</button></div>` : '<div class="small muted">None yet.</div>';
+    el.querySelectorAll('.logdel').forEach(b => b.onclick = () => { const l = chatLog(); l.splice(+b.dataset.k, 1); setChatLog(l); drawLog(); });
+    el.querySelector('#s-logcopy')?.addEventListener('click', async () => {
+      const txt = chatLog().map(x => `${new Date(x.at).toLocaleString('en-IN')} | ${x.q} | found: ${x.found} | ${x.why}`).join('\n');
+      try { await navigator.clipboard.writeText(txt); toast('Copied'); } catch { prompt('Copy these questions:', txt); }
+    });
+    el.querySelector('#s-logclear')?.addEventListener('click', () => { if (confirm('Delete all saved questions?')) { setChatLog([]); drawLog(); } });
+  };
+  drawLog();
   root.querySelector('#s-follow').onchange = e => { setSettings({ followGps: e.target.checked }); refreshHome().catch(() => {}); };
   root.querySelector('#s-n').onchange = async e => {
     if (e.target.checked) { const r = await askPermission(); if (r !== 'granted') { e.target.checked = false; toast(NATIVE ? 'Notifications are blocked. Allow them for Weather analysis in your phone settings, under Apps.' : 'Notifications are blocked. Allow them for this app in Chrome.'); return; } }

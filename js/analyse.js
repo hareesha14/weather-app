@@ -20,6 +20,9 @@ import { makeSlider } from './slide.js';
 import { attachSearch } from './search.js';
 import { runTrip, tripHead, tripSheet } from './trip.js';
 import { MODES, CITY_KM, newCity, cityPosition, cityRun } from './city.js';
+import { T } from './theme.js';
+import { pushBack, registerPanel } from './back.js';
+import { swipeDown } from './swipe.js';
 
 const KEY = 'wx.sessions.v1';
 const ACTIVE = 'wx.active.v1';
@@ -51,8 +54,9 @@ const newSession = (t, mode = 'long', manual = false) => ({ mode, modeManual: ma
 export function initAnalyse(el) {
   root = el;
   root.innerHTML = `<div class="amap"><div class="map" id="a-map"></div><div class="layers" id="a-layers"></div></div>
-    <div class="panel" id="a-panel"><div class="blue" id="a-blue"><div class="handle"></div><div id="a-head"></div></div><div class="sheet" id="a-sheet"></div></div>`;
+    <div class="panel" id="a-panel"><div class="mapfoot"><div class="rbtns" id="a-rbtns"></div></div><div class="blue" id="a-blue"><div class="handle"></div><div id="a-head"></div></div><div class="sheet" id="a-sheet"></div></div>`;
   slider = makeSlider(root.querySelector('#a-panel'), root.querySelector('#a-blue'), root.querySelector('#a-sheet'));
+  registerPanel('analyse', slider);
   renderIdle();
   restore();
 }
@@ -60,16 +64,26 @@ export function initAnalyse(el) {
 export function showAnalyse() {
   const h0 = state.settings.home;
   if (!mapCtl) {
-    mapCtl = makeMap(root.querySelector('#a-map'), { lat: h0?.lat ?? 20, lon: h0?.lon ?? 78, zoom: 14, overlay: null, maxZoom: 17 });
+    mapCtl = makeMap(root.querySelector('#a-map'), { lat: h0?.lat ?? 20, lon: h0?.lon ?? 78, zoom: 14, overlay: null, maxZoom: 17, ctlHost: root.querySelector('#a-rbtns') });
     layerButtons(mapCtl, root.querySelector('#a-layers'));
     mapCtl.setOffset(Math.round(root.querySelector('#a-blue').offsetHeight / 2));
-    route = L.polyline(sess ? sess.route : [], { color: '#1f9ea3', weight: 5, opacity: .9 }).addTo(mapCtl.map);
+    route = L.polyline(sess ? sess.route : [], { color: T().route, weight: 5, opacity: .9 }).addTo(mapCtl.map);
     const lastPt = sess?.route?.[sess.route.length - 1];
     if (lastPt) mapCtl.setView(lastPt[0], lastPt[1], 15);
-    else if (navigator.geolocation) navigator.geolocation.getCurrentPosition(p => mapCtl.setView(p.coords.latitude, p.coords.longitude, 14), () => {}, { enableHighAccuracy: true, timeout: 15000 });
   }
+  // Not tracking: show where you are now, not an old session's route.
+  if (!sess && mode === 'track') resetMap();
   setTimeout(() => { mapCtl.map.invalidateSize(); slider.refresh(); }, 60);
   if (sess) { pull(); renderRunning(true); }
+}
+
+// Clears any past route and centres the map on the phone's position (or home when there is no fix).
+function resetMap() {
+  if (!mapCtl) return;
+  route?.setLatLngs([]);
+  const h0 = state.settings.home, here = state.here?.gps;
+  if (here) mapCtl.setView(here.lat, here.lon, 14); else if (h0) mapCtl.setView(h0.lat, h0.lon, 14);
+  if (navigator.geolocation) navigator.geolocation.getCurrentPosition(p => { if (!sess && mode === 'track') mapCtl.setView(p.coords.latitude, p.coords.longitude, 14); }, () => {}, { enableHighAccuracy: true, timeout: 15000, maximumAge: 60e3 });
 }
 
 function renderIdle() {
@@ -132,10 +146,10 @@ function drawTrip(res) {
   if (!mapCtl) return;
   tripLayer?.remove();
   tripLayer = L.layerGroup().addTo(mapCtl.map);
-  const line = L.polyline(res.route.coords.map(([lo, la]) => [la, lo]), { color: '#0f4f58', weight: 6, opacity: .85 }).addTo(tripLayer);
+  const line = L.polyline(res.route.coords.map(([lo, la]) => [la, lo]), { color: T().cobalt, weight: 6, opacity: .85 }).addTo(tripLayer);
   res.pts.forEach(p => {
     const warn = p.warns.some(w => w.warn);
-    L.circleMarker([p.lat, p.lon], { radius: p.role === 'via' ? 6 : 8, color: '#fff', weight: 2, fillColor: warn ? '#f2b705' : p.role === 'dest' ? '#0f4f58' : '#2f9c9f', fillOpacity: 1 })
+    L.circleMarker([p.lat, p.lon], { radius: p.role === 'via' ? 6 : 8, color: '#fff', weight: 2, fillColor: warn ? '#f2b705' : p.role === 'dest' ? T().cobalt : T().sky, fillOpacity: 1 })
       .bindTooltip(esc(p.short), { permanent: true, direction: 'top', className: 'triptip', offset: [0, -6] }).addTo(tripLayer);
   });
   try { mapCtl.map.fitBounds(line.getBounds(), { paddingTopLeft: [30, 70], paddingBottomRight: [30, root.querySelector('#a-blue').offsetHeight + 30], maxZoom: 15 }); } catch {}
@@ -545,7 +559,7 @@ function renderRunning(force = false) {
     root.querySelector('#a-timer').textContent = timerTxt; root.querySelector('#a-ago').textContent = agoTxt;
   } else {
   blueSig = bsig;
-  const B = { fill: 'rgba(255,255,255,.16)', accent: '#a8e3df', track: 'rgba(255,255,255,.22)', halo: 'rgba(255,255,255,.08)', light: true, size: 76 };
+  const B = { fill: 'rgba(255,255,255,.16)', accent: T().light, track: 'rgba(255,255,255,.22)', halo: 'rgba(255,255,255,.08)', light: true, size: 76 };
   // Stop and the mode switch stay in place; only the numbers around them are redrawn, so they are easy to tap.
   const head = root.querySelector('#a-head');
   if (!head.querySelector('#a-stop')) {
@@ -578,15 +592,19 @@ function renderRunning(force = false) {
 
 function showSummary(rec) {
   if (!rec) return; const s = state.settings; const sm = rec.summary;
-  const m = h('div', { class: 'modal', onclick: e => { if (e.target === m) m.remove(); } });
-  m.innerHTML = `<div class="box"><h2 style="margin:0 0 6px;font-weight:500">Session summary</h2>
+  let unBack = null;
+  const close = (fromBack = false) => { if (!m.isConnected) return; if (!fromBack) unBack?.(); m.remove(); if (!sess && mode === 'track') resetMap(); };
+  const m = h('div', { class: 'modal', onclick: e => { if (e.target === m) close(); } });
+  m.innerHTML = `<div class="box"><div class="handle dark"></div><h2 style="margin:0 0 6px;font-weight:500">Session summary</h2>
     <div class="muted small">${new Date(rec.start).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' })} · ${esc(sm.dur)}</div>
     <table class="cmp" style="margin:12px 0"><tr><td>Distance</td><td>${sm.km} km</td></tr>${sm.readings ? `<tr><td>Readings</td><td>${sm.readings}</td></tr>` : ''}<tr><td>Height</td><td>${sm.hmin != null ? Math.round(sm.hmin) + ' to ' + Math.round(sm.hmax) + ' m' : 'n/a'}</td></tr><tr><td>Climbed in total</td><td>${sm.gain} m</td></tr><tr><td>Temperature (estimated)</td><td>${sm.tmin != null ? fmtTemp(sm.tmin, s) + '° to ' + fmtTemp(sm.tmax, s) + '°' : 'n/a'}</td></tr></table>
     <h3>What changed</h3>${rec.notes.length ? `<ul class="tl">${[...rec.notes].reverse().map(n => `<li class="${n.warn ? 'warn' : ''}"><div class="t">${time(n.t)}: ${esc(n.title)}</div><div class="w">${esc(n.why)}</div></li>`).join('')}</ul>` : '<div class="empty">No meaningful changes were noticed.</div>'}
     <div class="btnrow" style="margin-top:12px"><button class="btn" id="m-close">Close</button><button class="btn ghost" id="m-del">Delete session</button></div></div>`;
   document.body.append(m);
-  m.querySelector('#m-close').onclick = () => m.remove();
-  m.querySelector('#m-del').onclick = () => { saveSessions(loadSessions().filter(x => x.start !== rec.start)); m.remove(); renderIdle(); };
+  unBack = pushBack(() => close(true));
+  swipeDown(m.querySelector('.box'), { scroller: m.querySelector('.box'), onClose: () => close() });
+  m.querySelector('#m-close').onclick = () => close();
+  m.querySelector('#m-del').onclick = () => { saveSessions(loadSessions().filter(x => x.start !== rec.start)); close(); renderIdle(); };
   const line = rec.route?.length ? rec.route : rec.points?.map(p => [p.lat, p.lon]);
   if (line?.length && route && mapCtl) { route.setLatLngs(line); try { mapCtl.map.fitBounds(route.getBounds(), { padding: [30, 30], maxZoom: 15 }); } catch {} }
 }

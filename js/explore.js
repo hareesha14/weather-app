@@ -7,9 +7,11 @@ import { ring } from './ring.js';
 import { makeSlider } from './slide.js';
 import { attachSearch } from './search.js';
 import { esc, fmtTemp, fmtWind, windUnit, fmtTime, fmtDay, mean, round, minOf, maxOf, distKm } from './util.js';
+import { registerPanel } from './back.js';
+import { T } from './theme.js';
 
 let root, mapCtl, slider, place = null, date = null, homeB = null;
-const W = { fill: 'rgba(255,255,255,.16)', accent: '#a8e3df', track: 'rgba(255,255,255,.22)', halo: 'rgba(255,255,255,.08)', light: true, size: 76 };
+const W = { fill: 'rgba(255,255,255,.16)', accent: T().light, track: 'rgba(255,255,255,.22)', halo: 'rgba(255,255,255,.08)', light: true, size: 76 };
 
 export function initExplore(el) {
   root = el;
@@ -18,8 +20,9 @@ export function initExplore(el) {
   root.innerHTML = `<div class="eTop"><input type="search" id="e-q" placeholder="Search a place" autocomplete="off" enterkeyhint="search"><input type="date" id="e-date" value="${today}"></div>
     <ul class="results eRes hidden" id="e-res"></ul>
     <div class="emap"><div class="map" id="e-map"></div><div class="layers" id="e-layers"></div></div>
-    <div class="panel below-search" id="e-panel"><div class="blue" id="e-blue"><div class="handle"></div><div id="e-head"><div class="headrow"><span class="place">Search any place</span></div><div class="small" style="opacity:.8;margin-top:6px">Streets, areas, landmarks, towns. Pick a date up to 15 days ahead for the forecast, or any later date for what is typical then.</div></div></div><div class="sheet" id="e-sheet"></div></div>`;
+    <div class="panel below-search" id="e-panel"><div class="mapfoot"><div class="rbtns" id="e-rbtns"></div></div><div class="blue" id="e-blue"><div class="handle"></div><div id="e-head"><div class="headrow"><span class="place">Search any place</span></div><div class="small" style="opacity:.8;margin-top:6px">Streets, areas, landmarks, towns. Pick a date up to 15 days ahead for the forecast, or any later date for what is typical then.</div></div></div><div class="sheet" id="e-sheet"></div></div>`;
   slider = makeSlider(root.querySelector('#e-panel'), root.querySelector('#e-blue'), root.querySelector('#e-sheet'));
+  registerPanel('explore', slider);
   const q = root.querySelector('#e-q'), res = root.querySelector('#e-res');
   attachSearch(q, res, p => { q.value = p.name; place = { name: p.label || p.name, lat: p.lat, lon: p.lon }; show(); });
   root.querySelector('#e-date').addEventListener('change', e => { date = e.target.value || today; if (place) show(); });
@@ -27,7 +30,7 @@ export function initExplore(el) {
 export function showExplore() {
   if (!mapCtl) {
     const h0 = state.settings.home;
-    mapCtl = makeMap(root.querySelector('#e-map'), { lat: h0?.lat ?? 20, lon: h0?.lon ?? 78, zoom: 6 });
+    mapCtl = makeMap(root.querySelector('#e-map'), { lat: h0?.lat ?? 20, lon: h0?.lon ?? 78, zoom: 6, ctlHost: root.querySelector('#e-rbtns') });
     layerButtons(mapCtl, root.querySelector('#e-layers'));
   }
   setTimeout(() => { mapCtl.map.invalidateSize(); slider.refresh(); }, 60);

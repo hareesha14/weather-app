@@ -3,8 +3,10 @@ import { detailRows } from './rules.js';
 import { ring } from './ring.js';
 import { esc } from './util.js';
 import { go } from './app.js';
+import { icon } from './icons.js';
+import { T } from './theme.js';
 
-const SHADES = ['#0c4049', '#0f4f58', '#1f6f76', '#0f4f58'];
+const DICON = { temp: 'temp', rh: 'drop', wind: 'wind', aloft: 'mountain', p: 'gauge', cloud: 'cloud', uv: 'uv', aq: 'air' };
 let root;
 export function initDetail(el) {
   root = el;
@@ -21,9 +23,9 @@ function render(b) {
   if (tr && b.mm?.T?.[0] != null) { tr.reason += ` At street level (90 m detail, Meteomatics) it is ${Math.round(b.mm.T[0] * 10) / 10}°.`; }
   root.querySelector('#d-rows').innerHTML = rows.map((r, k) => `
     <div class="row">
-      ${ring({ value: r.value ?? '–', unit: r.unit, cur: r.cur, min: r.rmin, max: r.rmax, minLabel: r.min, maxLabel: r.max, fill: SHADES[k % 4], size: 96, label: r.title, dir: r.dir ?? null })}
+      ${ring({ value: r.value ?? '–', unit: r.unit, cur: r.cur, min: r.rmin, max: r.rmax, minLabel: r.min, maxLabel: r.max, fill: T().shades[k % 4], accent: T().sky, size: 96, label: r.title, dir: r.dir ?? null })}
       <div class="txt">
-        <div class="ttl">${esc(r.title)}</div>
+        <div class="ttl">${icon(DICON[r.key] || 'dot', 'ico dico')}<span>${esc(r.title)}</span></div>
         <div class="mean">${esc(r.meaning)}</div>
         <div class="rsn">${esc(r.reason)}</div>
         ${r.tags.length ? `<div class="tags">${r.tags.map(t => `<span class="tag ${r.warn ? 'warn' : ''}">${esc(t)}</span>`).join('')}</div>` : ''}
