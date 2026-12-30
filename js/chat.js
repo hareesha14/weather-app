@@ -32,9 +32,9 @@ export function openChat() {
   document.body.append(el);
   const box = el.querySelector('.chatbox');
   requestAnimationFrame(() => el.classList.add('on'));
-  el.querySelector('.chatbg').onclick = closeChat;
-  el.querySelector('#c-close').onclick = closeChat;
-  swipeDown(box, { scroller: el.querySelector('#c-msgs'), grip: el.querySelector('.chathead'), onClose: closeChat });
+  el.querySelector('.chatbg').onclick = () => closeChat();
+  el.querySelector('#c-close').onclick = () => closeChat();
+  swipeDown(box, { scroller: el.querySelector('#c-msgs'), grip: el.querySelector('.chathead'), onClose: () => closeChat() });
   unBack = pushBack(() => closeChat(true));
   el.querySelector('#c-form').onsubmit = e => { e.preventDefault(); const i = el.querySelector('#c-q'); const q = i.value.trim(); if (q) { i.value = ''; ask(q); } };
   // Keep the box above the phone's keyboard

@@ -231,7 +231,7 @@ table.cmp td:first-child, table.cmp th:first-child { text-align: left; color: va
 .mapfoot .rbtns { position: absolute; right: 12px; bottom: 12px; display: flex; gap: 10px; }
 .roundbtn { width: 42px; height: 42px; border-radius: 50%; background: #fff; color: var(--cobalt); display: grid; place-items: center; box-shadow: 0 2px 10px rgba(0,0,0,.2); }
 .roundbtn svg { width: 22px; height: 22px; stroke: currentColor; fill: none; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
-.asktab { position: absolute; left: 26px; bottom: -1px; display: flex; align-items: center; gap: 6px; padding: 7px 16px 9px 13px; border-radius: 14px 14px 0 0; background: var(--cobalt); color: #fff; font-size: 14px; font-weight: 500; box-shadow: 0 -4px 14px rgba(0,0,0,.12); }
+.asktab { position: absolute; left: 26px; bottom: -1px; display: flex; align-items: center; gap: 6px; padding: 7px 16px 9px 13px; border-radius: 14px 14px 0 0; background: var(--tab, var(--cobalt)); color: #fff; font-size: 14px; font-weight: 500; box-shadow: 0 -4px 14px rgba(0,0,0,.12); }
 .asktab svg { width: 18px; height: 18px; stroke: #fff; fill: none; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 /* Chat */
 .chat { position: fixed; inset: 0; z-index: 1600; pointer-events: none; }

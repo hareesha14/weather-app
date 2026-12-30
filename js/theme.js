@@ -34,7 +34,7 @@ export const T = () => THEMES[themeKey()];
 
 export function applyTheme() {
   const t = T(), r = document.documentElement.style;
-  const vars = { cobalt: t.cobalt, sky: t.sky, deep: t.deep, mid: t.mid, tint: t.tint, panel: t.panel, grey: t.grey, grey2: t.grey2, line: t.line, tlline: t.tlline, layerbg: t.layerbg, light: t.light };
+  const vars = { cobalt: t.cobalt, sky: t.sky, deep: t.deep, mid: t.mid, tint: t.tint, panel: t.panel, grey: t.grey, grey2: t.grey2, line: t.line, tlline: t.tlline, layerbg: t.layerbg, light: t.light, tab: t.meta };
   for (const [k, v] of Object.entries(vars)) r.setProperty('--' + k, v);
   document.documentElement.dataset.theme = themeKey();
   const m = document.querySelector('meta[name=theme-color]'); if (m) m.content = t.meta;

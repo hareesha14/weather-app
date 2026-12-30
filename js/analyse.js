@@ -105,7 +105,7 @@ function renderIdle() {
     head.querySelector('#a-start').onclick = start;
     head.querySelectorAll('#a-mode button').forEach(b => b.onclick = () => { savePick({ m: b.dataset.am, manual: true, why: '' }); renderIdle(); });
   }
-  head.querySelectorAll('.modes button').forEach(b => b.onclick = () => { mode = b.dataset.m; renderIdle(); if (mode === 'track' && tripLayer) { tripLayer.remove(); tripLayer = null; } if (mode === 'trip' && tripRes) drawTrip(tripRes); });
+  head.querySelectorAll('.modes button').forEach(b => b.onclick = () => { mode = b.dataset.m; renderIdle(); if (mode === 'track') { tripLayer?.remove(); tripLayer = null; if (!sess) resetMap(); } if (mode === 'trip' && tripRes) drawTrip(tripRes); });
   if (mode === 'trip') {
     root.querySelector('#a-sheet').innerHTML = tripRes ? tripSheet(tripRes, state.settings)
       : `<h3>Trip check</h3><div class="card small">Type a destination and pick it. I'll take the usual driving route from where you are, check the weather at the destination and at the main places on the way, at the time you'd pass each one, and list anything to watch for: rain, storms, gusts, fog, heat, poor air and heat islands.</div>`;
@@ -303,7 +303,7 @@ async function stop(silent = false) {
   const list = loadSessions(); list.unshift(rec); saveSessions(list);
   localStorage.removeItem(ACTIVE);
   sess = null; clearTimeout(saveT); renderIdle();
-  if (!silent) showSummary(rec);
+  if (!silent) showSummary(rec); else resetMap();
 }
 
 // ---------- readings and analysis ----------

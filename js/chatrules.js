@@ -417,6 +417,7 @@ function heat(ctx, w, p, extra, s, b) {
   const cc = mean(idx.map(i => v(ctx, 'cloud_cover', i))) ?? 50, ws = mean(idx.map(i => v(ctx, 'wind_speed_10m', i))) ?? 5;
   const reason = nightish ? (cc < 30 ? 'Clear skies let the ground lose heat fast.' : cc >= 70 ? 'Cloud cover holds in the day\'s warmth.' : 'Some cloud slows the night-time cooling.')
     : cc >= 70 ? 'Thick cloud keeps the sun off.' : ws >= 15 ? 'A steady breeze keeps it from heating up more.' : cc < 30 ? 'Clear sky and light wind let the sun heat the ground.' : 'Passing cloud takes the edge off the sun.';
+  if (p.words.some(x => x === 'low' || x === 'lows') && T[kMin] != null) return { verdict: `Low of ${deg(T[kMin])} around ${fmtTime(tOf(ctx, idx[kMin]))}.`, detail: AT[kMin] != null && Math.abs(AT[kMin] - T[kMin]) >= 1 ? `It feels like ${deg(AT[kMin])} then.` : '', reason };
   if (!p.yesno) return { verdict: `${cap(band)}.`, detail: detail.join(' '), reason };
   return { verdict: vd, detail: detail.join(' '), reason };
 }
@@ -556,7 +557,7 @@ function garden(ctx, w, p, extra, s, b) {
   }
   const t = plans.find(x => x.z === 'terrace')?.pl, g = plans.find(x => x.z === 'ground')?.pl;
   const vd = p.yesno ? ((t?.step || g?.step) ? 'Yes.' : 'Not much needed.') : 'Here is the garden plan.';
-  return { verdict: vd, detail: `Terrace: ${t?.advice.toLowerCase()}. Front bed: ${g?.advice.toLowerCase()}.`, reason: `${t?.why} ${g && t && g.why !== t.why ? g.why : ''}`.trim() };
+  return { verdict: vd, detail: `Terrace: ${t?.advice.toLowerCase()}. Front bed: ${g?.advice.toLowerCase()}.`, reason: t && g ? `${t.why}${g.dry != null ? ` The front bed dries by about ${g.dry} mm${g.rainEff > 0.5 ? `, with about ${g.rainEff} mm of rain that counts` : ''}.` : ''}` : (t || g).why };
 }
 
 function general(ctx, w, p, extra, s) {
